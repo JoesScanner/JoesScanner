@@ -1,3 +1,4 @@
+using System.Text.Json;
 using JoesScanner.Models;
 using JoesScanner.Services;
 using Microsoft.Data.Sqlite;
@@ -18,6 +19,12 @@ internal static partial class MobileRecoveryTests
             "original", CallCardIdFallback.None, server + "/a.wav");
         source.Observe(original, LiveCallState.NextVersion());
         var early = source.Read();
+        // Existing journals use the default JSON contract, including numeric field watermarks.
+        var legacyJson = JsonSerializer.Serialize(early);
+        var restored = JsonSerializer.Deserialize(legacyJson, LiveQueueJsonContext.Default.LiveCallSnapshot)!;
+        Check(early.FieldOrder!.SameVersions(restored.FieldOrder) &&
+            JsonSerializer.Serialize(restored, LiveQueueJsonContext.Default.LiveCallSnapshot) == legacyJson,
+            "Generated journal metadata must round-trip the existing snapshot and field-order format.");
         await queue.ObserveAsync(run, id, Now, early, default, RecordingOrigin.Live);
         var detached = new LiveCallState(server, id);
         detached.RestoreSnapshot(early);

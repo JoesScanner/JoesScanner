@@ -102,7 +102,7 @@ public sealed partial class DurableLiveQueue
                 return false;
             try
             {
-                return filter.IncludesFavorite(run.ServerId, JsonSerializer.Deserialize<LiveCallSnapshot>(payload)?.Metadata, arrival);
+                return filter.IncludesFavorite(run.ServerId, JsonSerializer.Deserialize(payload, LiveQueueJsonContext.Default.LiveCallSnapshot)?.Metadata, arrival);
             }
             catch (JsonException) { return false; }
         }, isDeterministic: true);

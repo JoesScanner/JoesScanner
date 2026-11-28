@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using JoesScanner.Models;
 using Microsoft.Data.Sqlite;
 
@@ -447,7 +448,7 @@ public sealed partial class DurableLiveQueue
                 WHERE server = $server AND account_scope = $account AND recording_id = $id
                 RETURNING arrival_sequence
                 """, ("$id", id), ("$time", (object?)stamp ?? DBNull.Value),
-                ("$payload", skipAutomatic ? DBNull.Value : JsonSerializer.Serialize(snapshot)),
+                ("$payload", skipAutomatic ? DBNull.Value : JsonSerializer.Serialize(snapshot, LiveQueueJsonContext.Default.LiveCallSnapshot)),
                 ("$ready", ready ? 1 : 0), ("$revision", audioRevision + (newReference || lostReference ? 1 : 0)),
                 ("$skip", skipAutomatic ? 1 : 0), ("$backlog", isRecoveryBacklog ? 1 : 0),
                 ("$live", (int)RecordingOrigin.Live),
@@ -793,7 +794,7 @@ public sealed partial class DurableLiveQueue
     private static Recording Read(SqliteDataReader reader, string id)
     {
         var snapshot = reader.IsDBNull(1) ? null :
-                JsonSerializer.Deserialize<LiveCallSnapshot>(reader.GetString(1))
+                JsonSerializer.Deserialize(reader.GetString(1), LiveQueueJsonContext.Default.LiveCallSnapshot)
                 ?? throw new InvalidDataException("Live recording snapshot is missing.");
         if (snapshot != null)
         {
@@ -883,3 +884,6 @@ public sealed partial class DurableLiveQueue
             return work(database);
         }, token);
 }
+
+[JsonSerializable(typeof(LiveCallSnapshot))]
+internal partial class LiveQueueJsonContext : JsonSerializerContext;
