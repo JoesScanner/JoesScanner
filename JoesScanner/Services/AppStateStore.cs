@@ -6,8 +6,6 @@ using Microsoft.Data.Sqlite;
 namespace JoesScanner.Services;
 
 // DB-backed key/value store for app state.
-// No legacy migration is supported. If a user upgrades from an older build, those
-// older preference values will be ignored and they may need to re-enter settings.
 internal static class AppStateStore
 {
     private const string DbFileName = "joesscanner.db";

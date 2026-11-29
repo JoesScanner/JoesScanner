@@ -675,6 +675,11 @@ namespace JoesScanner.Services
         {
             using var connection = OpenConnection();
             DbBootstrapper.EnsureInitialized(connection);
+#if WINDOWS
+            var data = new FileInfo(_dbPath).Directory;
+            if (data?.Name == "Data" && data.Parent is { } profile)
+                PublishedWindowsPreferences.Import(connection, Path.Combine(profile.FullName, "Settings", "preferences.dat"));
+#endif
         }
 
         private SqliteConnection OpenConnection()

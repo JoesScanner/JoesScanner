@@ -13,6 +13,7 @@
     <Compile Include="../../JoesScanner/Models/FilterRule.cs" Link="FilterRule.cs" />
     <Compile Include="../../JoesScanner/Models/FilterRuleStateRecord.cs" Link="FilterRuleStateRecord.cs" />
     <Compile Include="../../JoesScanner/Models/FilterProfile.cs" Link="FilterProfile.cs" />
+    <Compile Include="../../JoesScanner/Services/PublishedWindowsPreferences.cs" Link="PublishedWindowsPreferences.cs" />
     <Compile Include="../../JoesScanner/Services/DbBootstrapper.cs" Link="DbBootstrapper.cs" />
     <Compile Include="../../JoesScanner/Services/RecordingStorageReference.cs" Link="RecordingStorageReference.cs" />
     <Compile Include="../../JoesScanner/Services/DatabaseRecovery.cs" Link="DatabaseRecovery.cs" />

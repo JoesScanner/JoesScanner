@@ -3,6 +3,7 @@ using JoesScanner.Helpers;
 using JoesScanner.Models;
 using JoesScanner.Services;
 
+PublishedWindowsPreferencesTests.Run();
 var filters = FilterService.Instance;
 RepeatedCallsDoNotInvalidateTheCatalog();
 HierarchyAndExplicitChangesStayEffective();
