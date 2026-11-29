@@ -32,6 +32,14 @@ namespace JoesScanner.Views
         {
             CallCardOptions = callCardOptions;
             InitializeComponent();
+#if !MACCATALYST
+            var fromTap = new TapGestureRecognizer();
+            fromTap.Tapped += OnDateFromBorderTapped;
+            HistoryDateFromBorder.GestureRecognizers.Add(fromTap);
+            var toTap = new TapGestureRecognizer();
+            toTap.Tapped += OnDateToBorderTapped;
+            HistoryDateToBorder.GestureRecognizers.Add(toTap);
+#endif
             _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
             _downloadService = downloadService ?? throw new ArgumentNullException(nameof(downloadService));
             _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
@@ -762,12 +770,53 @@ private void OnAlertDismissInvoked(object? sender, EventArgs e)
 
         private sealed record LookupChoiceEntry(string Display, HistoryLookupItem Item);
 
-        // iOS: the near-transparent native pickers can be hard to reliably tap.
-        // We explicitly focus them when the styled border is tapped.
+#if MACCATALYST
+        private async void OnTimeBorderTapped(object sender, TappedEventArgs e)
+        {
+            if (_isDropdownOpen || GetActiveNavigation() is not { } navigation)
+                return;
+
+            var editor = new TimePicker { Time = _viewModel.SelectedTime, Format = "HH:mm" };
+            var cancel = new Button { Text = "Cancel" };
+            var done = new Button { Text = "Done" };
+            var page = new ContentPage
+            {
+                Content = new VerticalStackLayout
+                {
+                    Padding = 24, Spacing = 16,
+                    Children =
+                    {
+                        new Label { Text = "Start time", FontSize = 18 },
+                        editor,
+                        new HorizontalStackLayout { Spacing = 12, Children = { cancel, done } }
+                    }
+                }
+            };
+
+            page.SetAppThemeColor(BackgroundColorProperty, Colors.White, Colors.Black);
+
+            async void Close(object? source, EventArgs args)
+            {
+                if (!done.IsEnabled || navigation.ModalStack.LastOrDefault() != page)
+                    return;
+                done.IsEnabled = cancel.IsEnabled = false;
+                if (source == done && editor.Time is { } time)
+                    HistoryTimePicker.Time = time;
+                await navigation.PopModalAsync();
+            }
+
+            cancel.Clicked += Close;
+            done.Clicked += Close;
+            _isDropdownOpen = true;
+            try { await navigation.PushModalAsync(page); }
+            finally { _isDropdownOpen = false; }
+        }
+#else
         private void OnTimeBorderTapped(object sender, TappedEventArgs e)
         {
             try { HistoryTimePicker?.Focus(); } catch { }
         }
+#endif
 
         private void OnDateFromBorderTapped(object sender, TappedEventArgs e)
         {

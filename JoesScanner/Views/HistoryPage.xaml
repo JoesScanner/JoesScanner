@@ -166,9 +166,10 @@
                                             VerticalTextAlignment="Center"
                                             Margin="6,0,0,0" />
 
-                                        <!-- Keep the native picker for interaction, but hide its stretched visuals. -->
+                                        <!-- Catalyst edits a draft in a separate native time control. -->
                                         <TimePicker
                                             x:Name="HistoryTimePicker"
+                                            IsVisible="{OnPlatform MacCatalyst=False, Default=True}"
                                             Time="{Binding SelectedTime, Mode=TwoWay}"
                                             Format="HH:mm"
                                             InputTransparent="False"
@@ -196,7 +197,7 @@
                                     VerticalTextAlignment="Center"
                                     VerticalOptions="Center" />
 
-                                <Border
+                                <Border x:Name="HistoryDateFromBorder"
                                     BackgroundColor="White"
                                     Stroke="#1f2937"
                                     StrokeThickness="1"
@@ -209,12 +210,9 @@
                                         <RoundRectangle CornerRadius="12" />
                                     </Border.StrokeShape>
 
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnDateFromBorderTapped" />
-                                    </Border.GestureRecognizers>
-
                                     <Grid>
                                         <Label
+                                            IsVisible="{OnPlatform MacCatalyst=False, Default=True}"
                                             Text="{Binding SelectedDateFromDisplay}"
                                             FontSize="13"
                                             TextColor="Black"
@@ -227,7 +225,7 @@
                                             Date="{Binding SelectedDateFrom, Mode=TwoWay}"
                                             Format="M/d/yyyy"
                                             InputTransparent="False"
-                                            Opacity="0.01"
+                                            Opacity="{OnPlatform MacCatalyst=1, Default=0.01}"
                                             BackgroundColor="Transparent"
                                             TextColor="Transparent"
                                             HorizontalOptions="Fill"
@@ -242,7 +240,7 @@
                                     VerticalTextAlignment="Center"
                                     VerticalOptions="Center" />
 
-                                <Border
+                                <Border x:Name="HistoryDateToBorder"
                                     BackgroundColor="White"
                                     Stroke="#1f2937"
                                     StrokeThickness="1"
@@ -255,12 +253,9 @@
                                         <RoundRectangle CornerRadius="12" />
                                     </Border.StrokeShape>
 
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnDateToBorderTapped" />
-                                    </Border.GestureRecognizers>
-
                                     <Grid>
                                         <Label
+                                            IsVisible="{OnPlatform MacCatalyst=False, Default=True}"
                                             Text="{Binding SelectedDateToDisplay}"
                                             FontSize="13"
                                             TextColor="Black"
@@ -273,7 +268,7 @@
                                             Date="{Binding SelectedDateTo, Mode=TwoWay}"
                                             Format="M/d/yyyy"
                                             InputTransparent="False"
-                                            Opacity="0.01"
+                                            Opacity="{OnPlatform MacCatalyst=1, Default=0.01}"
                                             BackgroundColor="Transparent"
                                             TextColor="Transparent"
                                             HorizontalOptions="Fill"
