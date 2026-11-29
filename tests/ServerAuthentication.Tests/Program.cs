@@ -131,6 +131,7 @@ var cases = new (string Name, Func<Task> Run)[]
     ("Credential and signed URL diagnostics redact authentication material", SavedCredentialTests.Redaction),
     ("Basic and Detailed diagnostics buffer safely while log storage is unavailable", DiagnosticReliabilityTests.ModesAndUnavailableStorage),
     ("Diagnostics rotate and prune oldest logs at seven days and 25 MB", DiagnosticReliabilityTests.RetentionAndRotation),
+    ("Database initialization distinguishes independent files and memory lifetimes across path aliases", DatabaseRecoveryTests.InitializationIdentity),
     ("Legacy SQLite upgrades preserve recorder identity, profiles, AutoPlay and the WAL snapshot", DatabaseRecoveryTests.SupportedUpgrade),
     ("Interrupted schema migration rolls back all DDL and restarts from the original version", DatabaseRecoveryTests.InterruptedTransaction),
     ("Partial database damage preserves valid settings, protected credentials, and offline Favorites", DatabaseRecoveryTests.PartialSettingsAndFavorites),

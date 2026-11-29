@@ -6,6 +6,39 @@ internal static class DatabaseRecoveryTests
     private const string RecorderId = "ba0f8ee2d27140b0a27803a0f360d6c7";
     private const string Endpoint = "https://recovery.test/scanner";
 
+    internal static async Task InitializationIdentity()
+    {
+        using var files = new Files();
+        using var original = Open(files.DbPath);
+        using var other = Open(files.DbPath + ".second");
+        DbBootstrapper.EnsureInitialized(original);
+        DbBootstrapper.EnsureInitialized(other);
+        Execute(original, "ALTER TABLE live_queue_recordings DROP COLUMN audio_revision;");
+        Execute(other, "PRAGMA user_version=99;");
+        DbBootstrapper.Forget(Path.GetRelativePath(Environment.CurrentDirectory, files.DbPath));
+        await DbBootstrapper.EnsureInitializedAsync(original);
+        Check(Equals(Execute(original, "SELECT count(*) FROM pragma_table_info('live_queue_recordings') WHERE name='audio_revision'"), 1L),
+            "Relative eviction must reinitialize the open database.");
+        // An unrelated initialized database should still take the cache fast path.
+        DbBootstrapper.EnsureInitialized(other);
+        DbBootstrapper.Forget(other.DataSource);
+        try
+        {
+            DbBootstrapper.EnsureInitialized(other);
+            throw new InvalidOperationException("Eviction must restore the newer-schema check.");
+        }
+        catch (NewerDatabaseException) { }
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var memory = new SqliteConnection("Data Source=cache-test;Mode=Memory;Pooling=False");
+            memory.Open();
+            DbBootstrapper.EnsureInitialized(memory);
+            Check(Equals(Execute(memory, "PRAGMA user_version"), 7L),
+                "A new in-memory database cannot inherit initialization from a previous connection.");
+        }
+    }
+
     internal static Task SupportedUpgrade()
     {
         using var files = new Files();

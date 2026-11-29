@@ -19,7 +19,7 @@ public static class DbBootstrapper
 {
     internal const int CurrentSchemaVersion = 7;
     private static readonly SemaphoreSlim InitializationGate = new(1, 1);
-    private static readonly ConcurrentDictionary<string, byte> InitializedDataSources = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, byte> InitializedDataSources = new(StringComparer.Ordinal);
 
     public static async Task EnsureInitializedAsync(SqliteConnection connection, CancellationToken cancellationToken = default)
     {
@@ -72,7 +72,43 @@ public static class DbBootstrapper
     public static void EnsureInitialized(SqliteConnection connection) =>
         EnsureInitializedAsync(connection).GetAwaiter().GetResult();
 
-    internal static void Forget(string path) => InitializedDataSources.TryRemove(path, out _);
+    internal static void Forget(string path)
+    {
+        // Serialize eviction with the post-commit cache write of an in-flight initialization.
+        InitializationGate.Wait();
+        try
+        {
+            if (InitializedDataSources.IsEmpty)
+                return;
+
+            // Ask the same SQLite VFS that supplied the cached filename to resolve the
+            // caller's path. Read-only, unpooled opens cannot create a missing replacement.
+            using var probe = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+            }.ToString());
+            try
+            {
+                probe.Open();
+                var key = GetInitializationKey(probe);
+                // Cache hits are exact. Evict all case variants since the volume's
+                // case policy can differ even between two directories on the same OS.
+                foreach (var cached in InitializedDataSources.Keys)
+                    if (string.Equals(cached, key, StringComparison.OrdinalIgnoreCase))
+                        InitializedDataSources.TryRemove(cached, out _);
+            }
+            catch (SqliteException)
+            {
+                // Recovery may have moved the file already. No identity can be
+                // proven, so revalidate on subsequent opens.
+                InitializedDataSources.Clear();
+            }
+        }
+        finally
+        {
+            InitializationGate.Release();
+        }
+    }
 
     private static async Task EnsureLiveRecoverySchemaAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken token)
     {
@@ -557,14 +593,9 @@ CREATE TABLE IF NOT EXISTS unregistered_session_queue (
 
     private static string GetInitializationKey(SqliteConnection connection)
     {
-        try
-        {
-            return connection.DataSource ?? string.Empty;
-        }
-        catch
-        {
-            return string.Empty;
-        }
+        // DataSource falls back to the configured name for memory databases.
+        // SQLite itself returns an empty filename for temporary and in-memory main databases.
+        return SQLitePCL.raw.sqlite3_db_filename(connection.Handle, "main").utf8_to_string() ?? string.Empty;
     }
 
     private static async Task<int> GetUserVersionAsync(SqliteConnection connection, CancellationToken cancellationToken,
