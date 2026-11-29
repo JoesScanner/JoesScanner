@@ -130,8 +130,10 @@ namespace JoesScanner.ViewModels
             StopCommand = new Command(async () => await SafeRunAsync(StopAsync, "History.Stop"), () => IsStopEnabled);
 #if ANDROID
             JoesScanner.Platforms.Android.Services.AndroidAudioEnvironment.ResumeStateChanged += OnMobileResumeStateChanged;
+            JoesScanner.Platforms.Android.Services.AndroidAudioEnvironment.InterruptionChanged += OnMobileResumeStateChanged;
 #elif IOS
             JoesScanner.Platforms.iOS.Services.IosAudioEnvironment.ResumeStateChanged += OnMobileResumeStateChanged;
+            JoesScanner.Platforms.iOS.Services.IosAudioEnvironment.RecoveryInterruptionChanged += OnMobileResumeStateChanged;
 #endif
             // Keep transport available during an older-page request.
             NextCommand = new Command(async () => await SafeRunAsync(SkipNextAsync, "History.Next"), () => CanGoHistoryNext);
@@ -449,9 +451,7 @@ namespace JoesScanner.ViewModels
             {
                 if (!OwnsHistoryPage(lease) || !_isQueuePlaybackRunning)
                     return;
-                OnPropertyChanged(nameof(ShowHistoryPlayButton));
-                OnPropertyChanged(nameof(IsPlayEnabled));
-                PlayCommand.ChangeCanExecute();
+                NotifyHistoryToolbarState();
             });
         }
 #endif

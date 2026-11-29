@@ -5,6 +5,7 @@ namespace JoesScanner.Services
     {
         private readonly ISettingsService _settings;
         private readonly PlaybackOwnership _playbackOwnership;
+        private bool _liveAudioEnabled;
         private Func<Task>? _onPlay;
         private Func<Task>? _onStop;
 #if WINDOWS
@@ -17,6 +18,8 @@ namespace JoesScanner.Services
         {
             _settings = settings;
             _playbackOwnership = playbackOwnership;
+            playbackOwnership.MetadataChanged += RefreshOwnerMetadata;
+            playbackOwnership.Changed += RefreshOwnerMetadata;
         }
 
         public void SetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task> onPause, Func<Task>? onNext = null, Func<Task>? onPrevious = null)
@@ -49,6 +52,7 @@ namespace JoesScanner.Services
 
         public Task StartSessionAsync(bool audioEnabled, long monitoringRunId)
         {
+            _liveAudioEnabled = audioEnabled;
             return PlatformStartSessionAsync(audioEnabled, monitoringRunId);
         }
 
@@ -70,11 +74,26 @@ namespace JoesScanner.Services
 
         public void UpdateNowPlaying(NowPlayingMetadata metadata, bool audioEnabled)
         {
-            PlatformUpdateNowPlaying(metadata ?? new NowPlayingMetadata(), audioEnabled);
+            var owner = _playbackOwnership.Live;
+            if (owner == null) return;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_playbackOwnership.IsCurrent(owner))
+                    PlatformUpdateNowPlaying(metadata, audioEnabled);
+            });
+        }
+
+        private void RefreshOwnerMetadata()
+        {
+            // Ownership and the History selection change on the UI dispatcher.
+            var recording = _playbackOwnership.HistoryRecording;
+            PlatformUpdateNowPlaying(recording == null ? new NowPlayingMetadata() :
+                NowPlayingMetadata.FromRecording(recording, _settings), _liveAudioEnabled);
         }
 
         public Task RefreshAudioSessionAsync(bool audioEnabled, string reason)
         {
+            _liveAudioEnabled = audioEnabled;
             return PlatformRefreshAudioSessionAsync(audioEnabled, reason ?? string.Empty);
         }
 

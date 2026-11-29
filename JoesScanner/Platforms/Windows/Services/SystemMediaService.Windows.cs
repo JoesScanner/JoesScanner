@@ -119,8 +119,7 @@ public partial class SystemMediaService
         display.Update();
     }
 
-    private partial void PlatformUpdateNowPlaying(NowPlayingMetadata metadata, bool audioEnabled) =>
-        MainThread.BeginInvokeOnMainThread(() =>
+    private partial void PlatformUpdateNowPlaying(NowPlayingMetadata metadata, bool audioEnabled)
         {
             _metadata = metadata;
             if (_transportPlayer != null)
@@ -128,7 +127,7 @@ public partial class SystemMediaService
                 try { UpdateWindowsMetadata(_transportPlayer.SystemMediaTransportControls); }
                 catch (Exception ex) { AppLog.DebugWriteLine(() => $"Windows metadata unavailable ({ex.GetType().Name})."); }
             }
-        });
+        }
 
     private partial Task PlatformStartSessionAsync(bool audioEnabled, long monitoringRunId) => MainThread.InvokeOnMainThreadAsync(RefreshWindowsTransport);
     private partial Task PlatformStopSessionAsync(long monitoringRunId) => MainThread.InvokeOnMainThreadAsync(RefreshWindowsTransport);

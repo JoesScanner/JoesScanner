@@ -85,7 +85,11 @@ public partial class SystemMediaService
     private partial Task PlatformRefreshAudioSessionAsync(bool audioEnabled, string reason) => Task.CompletedTask;
 
     private partial void PlatformUpdateNowPlaying(NowPlayingMetadata metadata, bool audioEnabled)
-        => MainThread.BeginInvokeOnMainThread(() => _iosMetadata = metadata);
+    {
+        _iosMetadata = metadata;
+        if (_iosPublished && string.IsNullOrEmpty(metadata.Title))
+            ClearIosNowPlaying();
+    }
 
     private partial Task PlatformSetClipPlaybackStateAsync(bool isPlaying, bool audioEnabled, string reason)
         => MainThread.InvokeOnMainThreadAsync(() =>

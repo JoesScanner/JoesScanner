@@ -26,6 +26,19 @@ public sealed class PlaybackOwnership
     private NativePlayback? _nativePlayback;
     private readonly SemaphoreSlim _nativeGate = new(1);
 
+    internal static bool MobileTransportPlaying(bool clipPlaying, bool offersPause, bool blocked) =>
+        !blocked && (clipPlaying || offersPause);
+
+    internal event Action? MetadataChanged;
+    internal JoesScanner.Models.CallItem? HistoryRecording => Current.Recording;
+
+    internal void SetHistoryRecording(Lease? owner, JoesScanner.Models.CallItem? recording)
+    {
+        if (owner == null || owner.IsLive || !IsCurrent(owner) || ReferenceEquals(owner.Recording, recording)) return;
+        owner.Recording = recording;
+        MetadataChanged?.Invoke();
+    }
+
     internal event Action? Changed;
     internal Lease Current => Volatile.Read(ref _current);
     internal Func<bool>? LiveOffersPause { get; set; }
@@ -112,6 +125,7 @@ public sealed class PlaybackOwnership
         internal Func<MediaCommand, Task>? Control { get; set; }
         internal Func<bool>? UserPaused { get; set; }
         internal Func<bool>? OffersPause { get; set; }
+        internal JoesScanner.Models.CallItem? Recording { get; set; }
         internal bool IsLive { get; }
         internal CancellationToken Token { get; }
 

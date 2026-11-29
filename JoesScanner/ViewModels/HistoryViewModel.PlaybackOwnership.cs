@@ -224,11 +224,27 @@ namespace JoesScanner.ViewModels
                 _activeCall.IsPlaying = false;
             _isQueuePlaybackRunning = false;
             _historyPause = new();
-            if (StatusText == HistoryPlayingStatus || StatusText == HistoryPreparingStatus)
+            _historyNativeStarted = false;
+            _playbackOwnership.SetHistoryRecording(_historyOwnership, null);
+            if (StatusText is HistoryPlayingStatus or HistoryPreparingStatus or "Paused" or "Playback interrupted")
                 StatusText = _historySelectionRequests.HasManualSelection ? HistoryPreparingStatus :
                     _historyPageError ?? HistoryResultStatus();
             NotifyHistoryPlaybackState();
         }
+
+        private bool _historyNativeStarted;
+        private string CurrentHistoryStatus => _historyPause.IsPaused ? "Paused" :
+            HistoryAudioBlocked || CanResumeMobilePlayback ? "Playback interrupted" :
+            _historyNativeStarted ? HistoryPlayingStatus : HistoryPreparingStatus;
+
+        private static bool HistoryAudioBlocked =>
+#if ANDROID
+            JoesScanner.Platforms.Android.Services.AndroidAudioEnvironment.IsBlocked;
+#elif IOS
+            JoesScanner.Platforms.iOS.Services.IosAudioEnvironment.IsBlocked;
+#else
+            false;
+#endif
 
         private bool CanResumeMobilePlayback => _isQueuePlaybackRunning && MobilePlaybackRequiresPlay;
         public bool IsStopEnabled => _isPaging || _isQueuePlaybackRunning || _historySelectionRequests.HasManualSelection;
@@ -244,6 +260,9 @@ namespace JoesScanner.ViewModels
 
         private void NotifyHistoryToolbarState()
         {
+            if (_isQueuePlaybackRunning && !_isPaging && _historyPageError == null &&
+                StatusText is HistoryPlayingStatus or HistoryPreparingStatus or "Paused" or "Playback interrupted")
+                StatusText = CurrentHistoryStatus;
             _playbackOwnership.RefreshTransport();
             OnPropertyChanged(nameof(HistoryPlayIcon));
             OnPropertyChanged(nameof(HistoryPlayDescription));
@@ -401,9 +420,10 @@ namespace JoesScanner.ViewModels
             if (_activeCall != null)
                 _activeCall.IsPlaying = false;
             _historyPause = new();
+            _historyNativeStarted = false;
             _isQueuePlaybackRunning = true;
             if (!_isPaging)
-                StatusText = _historyPageError ?? HistoryPlayingStatus;
+                StatusText = _historyPageError ?? CurrentHistoryStatus;
             NotifyHistoryPlaybackState();
             return new(new(selection.Lease, selection.Snapshot, request), recordings.MoveToImmutable(), prefetch);
         }
@@ -483,8 +503,16 @@ namespace JoesScanner.ViewModels
             var token = lifetime.Token;
             var completion = new PlaybackCompletion { Pause = _historyPause };
             completion.Bind(owner);
-            if (onStarted != null)
-                completion.OnStarted(onStarted);
+            completion.OnStarted(() =>
+            {
+                _ = PublishHistoryPlaybackAsync(playback, () =>
+                {
+                    if (!ReferenceEquals(_activeCall, call)) return;
+                    _historyNativeStarted = true;
+                    NotifyHistoryToolbarState();
+                });
+                onStarted?.Invoke();
+            });
             Exception? failure = null;
             CallItem? previous = null;
             var published = false;
@@ -501,6 +529,8 @@ namespace JoesScanner.ViewModels
                         RequireHistoryRecordingAccess(playback.Snapshot, call);
                         previous = _activeCall;
                         _activeCall = call;
+                        _historyNativeStarted = false;
+                        if (!_isPaging && _historyPageError == null) StatusText = CurrentHistoryStatus;
                         published = true;
                         call.IsPlaying = true;
                         OnPropertyChanged(nameof(ActiveCall));
@@ -515,6 +545,9 @@ namespace JoesScanner.ViewModels
                         _playbackOwnership.RunNativeAsync(playback.Lease, authorizedToken, async nativeToken =>
                     {
                         RequireHistoryRecordingAccess(playback.Snapshot, call);
+                        await PublishHistoryPlaybackAsync(playback, () =>
+                            _playbackOwnership.SetHistoryRecording(playback.Lease, call)).ConfigureAwait(false);
+                        nativeToken.ThrowIfCancellationRequested();
                         try
                         {
                             await _audioPlaybackService.PlayAsync(audio.Url, rate.Value, nativeToken, completion).ConfigureAwait(false);

@@ -11,6 +11,7 @@ internal static partial class HistoryPlaybackDispatcherTests
 
     internal static async Task RunAsync()
     {
+        await HistoryMediaStateAsync();
         await IndependentAudioOptionsAsync();
         await PauseSupersedesPreparationAsync();
         await ContendedPlaybackAndOlderResultsAsync();
@@ -25,6 +26,51 @@ internal static partial class HistoryPlaybackDispatcherTests
         await LatestPreparationWinsAsync();
         await OlderPageFailuresPreservePlaybackAsync();
         await ScopeChangesRetirePendingWorkAsync();
+    }
+
+    private static async Task HistoryMediaStateAsync()
+    {
+        using var dispatcher = new HistoryTestDispatcher();
+        var owner = new PlaybackOwnership();
+        var original = owner.Current;
+        var player = new HandoffAudio();
+        var starts = HoldNativePlayback(player);
+        var history = new HistoryViewModel(owner, player);
+        await OpenAsync(dispatcher, history);
+        var lease = owner.Current;
+        var newer = history.MakeCallForTest("A", -1);
+        var older = history.MakeCallForTest("B", -2);
+        await dispatcher.DispatchAsync(() => history.SearchForTestAsync([newer, older], false)).Unwrap();
+        var first = history.SelectForTestAsync(newer);
+        await ExpectStartAsync(starts, "A");
+        await dispatcher.DispatchAsync(() =>
+        {
+            owner.SetHistoryRecording(original, older);
+            LiveHistoryHandoffTests.Check(owner.HistoryRecording == newer && history.StatusForTest == "Playing",
+                "A stale Live owner replaced History metadata or start status.");
+        });
+        var previous = history.PreviousForTestAsync();
+        await ExpectStartAsync(starts, "B");
+        await dispatcher.DispatchAsync(() => lease.Control!(MediaCommand.Pause)).Unwrap();
+        LiveHistoryHandoffTests.Check(owner.HistoryRecording == older && history.StatusForTest == "Paused" &&
+            history.HistoryPlayDescription == "Play", "Pause lost the previous recording or misreported status.");
+        await dispatcher.DispatchAsync(() => lease.Control!(MediaCommand.Play)).Unwrap();
+        LiveHistoryHandoffTests.Check(history.StatusForTest == "Playing" && owner.HistoryRecording == older,
+            "Resume replaced the recording or left stale status.");
+        var next = history.NextForTestAsync();
+        await ExpectStartAsync(starts, "A");
+        LiveHistoryHandoffTests.Check(owner.HistoryRecording == newer, "Next did not replace the recording metadata.");
+        await history.StopForTestAsync();
+        await Task.WhenAll(first, previous, next).WaitAsync(Timeout);
+        await history.OnPageClosedAsync();
+        owner.SetHistoryRecording(lease, older);
+        LiveHistoryHandoffTests.Check(owner.Current.IsLive && owner.HistoryRecording == null,
+            "Retired History callbacks changed Live metadata.");
+        LiveHistoryHandoffTests.Check(!PlaybackOwnership.MobileTransportPlaying(false, true, true) &&
+            !PlaybackOwnership.MobileTransportPlaying(true, true, true) &&
+            PlaybackOwnership.MobileTransportPlaying(true, true, false),
+            "Blocked native playback advertised Playing.");
+        Console.WriteLine("PASS History metadata ownership, navigation, pause, resume, stop and native interruption state");
     }
 
     private static async Task PauseSupersedesPreparationAsync()

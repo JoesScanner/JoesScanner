@@ -1675,26 +1675,6 @@ private static string SpeedStepToLabel(double step)
             return string.Join(" | ", parts);
         }
 
-        private NowPlayingMetadata BuildNowPlayingMetadataSnapshot(CallItem item)
-        {
-            const string appName = "Joes Scanner";
-
-            var artistToken = BluetoothLabelMapping.NormalizeToken(_settingsService.BluetoothLabelArtist, BluetoothLabelMapping.TokenAppName);
-            var titleToken = BluetoothLabelMapping.NormalizeToken(_settingsService.BluetoothLabelTitle, BluetoothLabelMapping.TokenTranscription);
-            var albumToken = BluetoothLabelMapping.NormalizeToken(_settingsService.BluetoothLabelAlbum, BluetoothLabelMapping.TokenTalkgroup);
-            var composerToken = BluetoothLabelMapping.NormalizeToken(_settingsService.BluetoothLabelComposer, BluetoothLabelMapping.TokenSite);
-            var genreToken = BluetoothLabelMapping.NormalizeToken(_settingsService.BluetoothLabelGenre, BluetoothLabelMapping.TokenReceiver);
-
-            return new NowPlayingMetadata
-            {
-                Artist = BluetoothLabelMapping.Resolve(item, artistToken, appName),
-                Title = BluetoothLabelMapping.Resolve(item, titleToken, appName),
-                Album = BluetoothLabelMapping.Resolve(item, albumToken, appName),
-                Composer = BluetoothLabelMapping.Resolve(item, composerToken, appName),
-                Genre = BluetoothLabelMapping.Resolve(item, genreToken, appName)
-            };
-        }
-
         private async Task<PlaybackAudioLease> PrepareManualAudioAsync(CallItem item, CancellationToken token)
         {
             using var preparation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -1805,7 +1785,7 @@ private static string SpeedStepToLabel(double step)
                 if (IsFilteredForPlayback(item, request.IsManual && preparedAudio != null))
                     return;
 
-                try { _systemMediaService.UpdateNowPlaying(BuildNowPlayingMetadataSnapshot(item), AudioEnabled); } catch { }
+                try { _systemMediaService.UpdateNowPlaying(NowPlayingMetadata.FromRecording(item, _settingsService), AudioEnabled); } catch { }
                 AppLog.Add(() => $"QueueTiming: backendId={item.BackendId} acquisitionMs={started.Elapsed.TotalMilliseconds:0} rate={rate:0.###}");
 
                 using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(authorization?.Token ?? token);

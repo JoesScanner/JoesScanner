@@ -149,7 +149,7 @@ public sealed partial class HistoryViewModel
                     OlderHistoryResultsAdded?.Invoke();
                 StartAddressDetectionForHistoryCalls(page.Calls);
                 RefreshHistoryDateAccess();
-                StatusText = _isQueuePlaybackRunning ? HistoryPlayingStatus : HistoryResultStatus();
+                StatusText = _isQueuePlaybackRunning ? CurrentHistoryStatus : HistoryResultStatus();
                 return true;
             }).ConfigureAwait(false);
         }

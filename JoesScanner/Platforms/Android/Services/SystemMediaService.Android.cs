@@ -120,10 +120,14 @@ public partial class SystemMediaService
         _playbackOwnership.TransportChanged += RefreshAndroidTransport;
     }
 
+    private bool AndroidTransportPlaying => PlaybackOwnership.MobileTransportPlaying(_clipPlaying,
+        _playbackOwnership.OffersPause, AndroidAudioEnvironment.IsBlocked || AndroidAudioEnvironment.RequiresPlay ||
+        AndroidAudioEnvironment.HasInterruptedClip);
+
     private void RefreshAndroidTransport()
     {
         if (_monitoringRouteWatch != null || _clipPlaying || AndroidForeground.IsCurrent(_androidStandaloneRunId))
-            AndroidMediaCenter.SetPlaybackState(Platform.AppContext, _playbackOwnership.OffersPause);
+            AndroidMediaCenter.SetPlaybackState(Platform.AppContext, AndroidTransportPlaying);
     }
 
     private partial Task PlatformStartSessionAsync(bool audioEnabled, long monitoringRunId)
@@ -169,6 +173,8 @@ public partial class SystemMediaService
     private partial void PlatformUpdateNowPlaying(NowPlayingMetadata metadata, bool audioEnabled)
     {
         _nextClipMetadata = metadata;
+        if (AndroidForeground.RunId != 0)
+            AndroidMediaCenter.UpdateNowPlaying(Platform.AppContext, metadata);
         if (_monitoringAudioEnabled != audioEnabled)
             _ = PlatformRefreshAudioSessionAsync(audioEnabled, "Audio state changed");
     }
@@ -198,7 +204,7 @@ public partial class SystemMediaService
         else if (_monitoringRouteWatch != null)
             UpdateIdleNotification();
         else if (activeRun < 0)
-            AndroidMediaCenter.SetPlaybackState(context, _playbackOwnership.OffersPause);
+            AndroidMediaCenter.SetPlaybackState(context, AndroidTransportPlaying);
         else
             AndroidMediaCenter.Clear(context);
         return Task.CompletedTask;
@@ -206,7 +212,8 @@ public partial class SystemMediaService
 
     private void OnResumeStateChanged()
     {
-        if (_clipPlaying || !AndroidForeground.IsCurrent(_androidSessionRunId))
+        if (_clipPlaying) { RefreshAndroidTransport(); return; }
+        if (!AndroidForeground.IsCurrent(_androidSessionRunId))
             return;
         try { UpdateIdleNotification(); }
         catch (Java.Lang.RuntimeException ex)
@@ -220,7 +227,12 @@ public partial class SystemMediaService
     private void UpdateIdleNotification()
     {
         var context = Platform.AppContext;
-        AndroidMediaCenter.SetPlaybackState(context, _playbackOwnership.OffersPause);
+        AndroidMediaCenter.SetPlaybackState(context, AndroidTransportPlaying);
+        if (_playbackOwnership.HistoryRecording != null && _nextClipMetadata != null)
+        {
+            AndroidMediaCenter.UpdateNowPlaying(context, _nextClipMetadata);
+            return;
+        }
         AndroidMediaCenter.UpdateNowPlaying(context, "Joe's Scanner",
             !_monitoringAudioEnabled ? "Audio off. Monitoring." :
             AndroidAudioEnvironment.RequiresPlay ? "Playback paused. Select Play to resume." :
