@@ -297,7 +297,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
 
             // Commands.
             StartCommand = new Command(Start, () => _monitoring.Current == null);
-            StopCommand = new Command(async () => await StopMonitoringAsync(), () => _monitoring.Current != null);
+            StopCommand = new Command(async () => await SystemStopAsync(), () => _monitoring.Current != null || IsStandaloneLivePlayback);
             OpenDonateCommand = new Command(async () => await OpenDonateAsync());
             ToggleAudioCommand = new Command(async () => await OnToggleAudioAsync());
             RetryPlaybackCommand = new Command(async () => await RunLivePlaybackInputAsync(ResumeMobilePlaybackAsync));
@@ -345,9 +345,14 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             UpdateSubscriptionSummaryFromSettings();
 
             // System media controls (Bluetooth, lock screen, notification actions).
+            _playbackOwnership.LiveTransport = LiveTransport;
+            _playbackOwnership.LivePaused = () => (IsRunning || IsStandaloneLivePlayback) && _livePause.IsPaused;
+            _playbackOwnership.LiveOffersPause = () => IsStandaloneLivePlayback ? !StandaloneOffersPlay :
+                IsRunning && AudioEnabled && !_livePause.IsPaused && !IsMobilePlaybackPaused;
             _systemMediaService.SetHandlers(
                 onPlay: SystemPlayAsync,
                 onStop: SystemStopAsync,
+                onPause: PauseLiveAsync,
                 onNext: () => SystemNavigateAsync(-1),
                 onPrevious: () => SystemNavigateAsync(1));
 
@@ -498,16 +503,17 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
         {
             NotifyPlaybackResumeState();
             ((Command)StartCommand).ChangeCanExecute();
-            ((Command)StopCommand).ChangeCanExecute();
         }
 
         private void NotifyPlaybackResumeState()
         {
+            ((Command)StopCommand).ChangeCanExecute();
             OnPropertyChanged(nameof(CanResumePlayback));
             OnPropertyChanged(nameof(CanRetryPlayback));
             OnPropertyChanged(nameof(ShowPausedPlaybackActions));
             OnPropertyChanged(nameof(MediaPlayStopIcon));
             OnPropertyChanged(nameof(MediaPlayStopDescription));
+            _playbackOwnership.RefreshTransport();
         }
 
         // Indicates whether audio playback is enabled.
@@ -523,6 +529,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 if (value)
                     BeginAudioAtLiveEdge(skipOutstandingRecovery: true);
                 _audioEnabled = value;
+                NotifyPlaybackResumeState();
                 if (!value)
                     _ = StopAudioFromToggleAsync();
                 OnPropertyChanged();
@@ -649,8 +656,10 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
 
         // Icon for the premium media play/stop button.
         // Shows play when disconnected, stop when connected.
-        public string MediaPlayStopIcon => _monitoring.Current == null || ShowPausedPlaybackActions ? "mc_play.png" : "mc_stop.png";
-        public string MediaPlayStopDescription => _monitoring.Current == null || ShowPausedPlaybackActions ? "Play" : "Stop";
+        private bool OffersLivePlay => IsStandaloneLivePlayback ? StandaloneOffersPlay :
+            _monitoring.Current == null || _livePause.IsPaused || ShowPausedPlaybackActions || !AudioEnabled;
+        public string MediaPlayStopIcon => OffersLivePlay ? "mc_play.png" : "mc_pause.png";
+        public string MediaPlayStopDescription => OffersLivePlay ? "Play" : "Pause";
 
         // Base server URL used for all API calls and displayed in the UI.
         public string ServerUrl
@@ -1307,6 +1316,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             Interlocked.Increment(ref _audioToggleSerial);
             ResetLiveTraversal();
             InvalidateLivePlayback();
+            _livePause = new();
             _connections.Retire(_ => true);
             var saveIntent = _monitoringIntent.SaveStoppedAsync(null, null);
             StopInterruptionTracking();
@@ -1587,6 +1597,9 @@ private static string SpeedStepToLabel(double step)
         {
             OnPropertyChanged(nameof(CallsWaiting));
             OnPropertyChanged(nameof(IsCallsWaitingVisible));
+#if WINDOWS
+            _playbackOwnership.RefreshTransport();
+#endif
 
             string status;
             if (!IsRunning)
@@ -1702,7 +1715,7 @@ private static string SpeedStepToLabel(double step)
             var owner = preparedAudio?.Owner ?? CapturePlaybackOwner(item);
             using var lifetime = owner == null ? null : CancellationTokenSource.CreateLinkedTokenSource(owner.Token, request.Token);
             var token = lifetime?.Token ?? request.Token;
-            var completion = new PlaybackCompletion();
+            var completion = new PlaybackCompletion { Pause = _livePause };
             completion.Bind(owner);
             var reachedNative = false;
             var outcome = IsFilteredForPlayback(item, allowFilteredPlayback)
@@ -1782,7 +1795,8 @@ private static string SpeedStepToLabel(double step)
                 if (!request.IsManual && ScopeOf(item) == null)
                     return;
                 using var authorization = ProtectLiveRecording(item, token);
-                authorization?.Validate();
+                if (authorization != null) completion.ValidateGrant = authorization.Validate;
+                completion.ValidateAccess(token);
                 if (!request.IsManual && !item.IsCompletedReplay && ScopeOf(item) is { } pending &&
                     TryGetDurableRecording(item, pending, out var id))
                     await _durableQueue.MarkPlayingAsync(pending, id, token);
@@ -1797,7 +1811,7 @@ private static string SpeedStepToLabel(double step)
                 using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(authorization?.Token ?? token);
 #if !(ANDROID || IOS)
                 var expectedSeconds = item.CallDurationSeconds > 0 ? item.CallDurationSeconds / Math.Max(rate, 0.1) : 90;
-                watchdog.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(expectedSeconds * 2 + 120, 180, 10800)));
+                using var timeoutIntent = completion.Pause.Observe(paused => watchdog.CancelAfter(paused ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(Math.Clamp(expectedSeconds * 2 + 120, 180, 10800))));
 #endif
                 started.Restart();
                 try

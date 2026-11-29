@@ -2,6 +2,24 @@ namespace JoesScanner.Services;
 
 // Page transitions happen on the UI dispatcher. A native player can be used
 // by only one attempt, including its teardown, even across page transitions.
+internal enum MediaCommand { Play, Pause, Stop, Previous, Next }
+
+internal sealed record MediaTransportState(object Owner, bool Play, bool Pause, bool Stop, bool Previous, bool Next)
+{
+    internal bool Allows(MediaCommand command) => command switch
+    {
+        MediaCommand.Play => Play,
+        MediaCommand.Pause => Pause,
+        MediaCommand.Stop => Stop,
+        MediaCommand.Previous => Previous,
+        MediaCommand.Next => Next,
+        _ => false
+    };
+
+    internal bool CanDispatch(MediaTransportState? current, MediaCommand command) =>
+        current != null && ReferenceEquals(Owner, current.Owner) && Allows(command) && current.Allows(command);
+}
+
 public sealed class PlaybackOwnership
 {
     private Lease _current = new(isLive: true);
@@ -9,6 +27,15 @@ public sealed class PlaybackOwnership
     private readonly SemaphoreSlim _nativeGate = new(1);
 
     internal event Action? Changed;
+    internal Lease Current => Volatile.Read(ref _current);
+    internal Func<bool>? LiveOffersPause { get; set; }
+    internal Func<bool>? LivePaused { get; set; }
+    internal Func<MediaTransportState?>? LiveTransport { get; set; }
+    internal MediaTransportState? Transport => Current.IsLive ? LiveTransport?.Invoke() : Current.Transport?.Invoke();
+    internal bool UserPaused => Current.IsLive ? LivePaused?.Invoke() == true : Current.UserPaused?.Invoke() == true;
+    internal bool OffersPause => Current.IsLive ? LiveOffersPause?.Invoke() == true : Current.OffersPause?.Invoke() == true;
+    internal event Action? TransportChanged;
+    internal void RefreshTransport() => TransportChanged?.Invoke();
     internal Lease? Live => Volatile.Read(ref _current) is { IsLive: true } lease ? lease : null;
     internal bool CanPublishLivePlayback => Volatile.Read(ref _nativePlayback)?.Owner is { IsLive: true } owner && IsCurrent(owner);
     internal bool IsCurrent(Lease lease) => ReferenceEquals(Volatile.Read(ref _current), lease);
@@ -81,6 +108,10 @@ public sealed class PlaybackOwnership
             Token = _lifetime.Token;
         }
 
+        internal Func<MediaTransportState?>? Transport { get; set; }
+        internal Func<MediaCommand, Task>? Control { get; set; }
+        internal Func<bool>? UserPaused { get; set; }
+        internal Func<bool>? OffersPause { get; set; }
         internal bool IsLive { get; }
         internal CancellationToken Token { get; }
 

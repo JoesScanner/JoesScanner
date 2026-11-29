@@ -15,6 +15,9 @@ namespace JoesScanner.Views
 {
     public partial class HistoryPage : ContentPage, ITabShowingAware, ITabHidingAware
     {
+        private void OnAudioMenuClicked(object? sender, EventArgs e) =>
+            AudioOptions.Open(_viewModel.HistoryAudioSelection, _viewModel.ApplyHistoryAudioAsync);
+
         private readonly HistoryViewModel _viewModel;
         private readonly ICallDownloadService _downloadService;
         private readonly ISettingsService _settingsService;

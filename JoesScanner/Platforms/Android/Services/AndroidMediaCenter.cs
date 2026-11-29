@@ -26,18 +26,20 @@ namespace JoesScanner.Platforms.Android.Services
         private static bool _isPlaying;
 
         private static Func<Task>? _onPlay;
+        private static Func<Task>? _onPause;
         private static Func<Task>? _onStop;
         private static Func<Task>? _onNext;
         private static Func<Task>? _onPrevious;
 
         public static void SetHandlers(
             Func<Task> onPlay,
-            Func<Task> onStop,
+            Func<Task> onStop, Func<Task> onPause,
             Func<Task>? onNext = null,
             Func<Task>? onPrevious = null)
         {
             _onPlay = onPlay;
             _onStop = onStop;
+            _onPause = onPause;
             _onNext = onNext;
             _onPrevious = onPrevious;
         }
@@ -60,7 +62,7 @@ namespace JoesScanner.Platforms.Android.Services
         {
             Clear(context);
             _monitoringRunId = runId;
-            _subtitle = "Starting monitoring";
+            _subtitle = runId > 0 ? "Starting monitoring" : "Recording";
         }
 
         internal static void EndMonitoringRun(Context context, long runId)
@@ -152,14 +154,14 @@ namespace JoesScanner.Platforms.Android.Services
             _isPlaying = isPlaying;
 
             var state = isPlaying ? PlaybackStateCode.Playing
-                : _isConnected ? PlaybackStateCode.Paused : PlaybackStateCode.Stopped;
+                : (_isConnected || _monitoringRunId < 0) ? PlaybackStateCode.Paused : PlaybackStateCode.Stopped;
 
             var actions =
                 PlaybackState.ActionPlay |
-                PlaybackState.ActionStop |
+                PlaybackState.ActionStop | PlaybackState.ActionPause |
                 PlaybackState.ActionPlayPause;
 
-            if (_isConnected)
+            if (_isConnected || _monitoringRunId < 0)
                 actions |= PlaybackState.ActionSkipToNext | PlaybackState.ActionSkipToPrevious;
 
             var psBuilder = new PlaybackState.Builder();
@@ -184,6 +186,9 @@ namespace JoesScanner.Platforms.Android.Services
                         _ = _onPlay?.Invoke();
                         break;
 
+                    case MediaActionReceiver.ActionPause:
+                        _ = _onPause?.Invoke();
+                        break;
                     case MediaActionReceiver.ActionStop:
                         _ = _onStop?.Invoke();
                         break;
@@ -226,7 +231,7 @@ namespace JoesScanner.Platforms.Android.Services
                     GetPendingIntentFlags());
             }
 
-            var playPending = BuildActionPendingIntent(context, MediaActionReceiver.ActionPlay, 1);
+            var playPending = BuildActionPendingIntent(context, _isPlaying ? MediaActionReceiver.ActionPause : MediaActionReceiver.ActionPlay, 1);
             var stopPending = BuildActionPendingIntent(context, MediaActionReceiver.ActionStop, 2);
             var nextPending = BuildActionPendingIntent(context, MediaActionReceiver.ActionNext, 3);
             var prevPending = BuildActionPendingIntent(context, MediaActionReceiver.ActionPrevious, 4);
@@ -248,14 +253,14 @@ namespace JoesScanner.Platforms.Android.Services
             if (contentPending != null)
                 builder.SetContentIntent(contentPending);
 
-            var playLabel = new global::Java.Lang.String("Play");
+            var playLabel = new global::Java.Lang.String(_isPlaying ? "Pause" : "Play");
 var stopLabel = new global::Java.Lang.String("Stop");
 var prevLabel = new global::Java.Lang.String("Prev");
 var nextLabel = new global::Java.Lang.String("Next");
 
 if (OperatingSystem.IsAndroidVersionAtLeast(23))
 {
-    var playIcon = Icon.CreateWithResource(context, global::Android.Resource.Drawable.IcMediaPlay);
+    var playIcon = Icon.CreateWithResource(context, _isPlaying ? global::Android.Resource.Drawable.IcMediaPause : global::Android.Resource.Drawable.IcMediaPlay);
     var stopIcon = Icon.CreateWithResource(context, global::Android.Resource.Drawable.IcDelete);
     var prevIcon = Icon.CreateWithResource(context, global::Android.Resource.Drawable.IcMediaPrevious);
     var nextIcon = Icon.CreateWithResource(context, global::Android.Resource.Drawable.IcMediaNext);
@@ -263,7 +268,7 @@ if (OperatingSystem.IsAndroidVersionAtLeast(23))
     builder.AddAction(new Notification.Action.Builder(playIcon, playLabel, playPending).Build());
     builder.AddAction(new Notification.Action.Builder(stopIcon, stopLabel, stopPending).Build());
 
-    if (_isConnected)
+    if (_isConnected || _monitoringRunId < 0)
     {
         builder.AddAction(new Notification.Action.Builder(prevIcon, prevLabel, prevPending).Build());
         builder.AddAction(new Notification.Action.Builder(nextIcon, nextLabel, nextPending).Build());
@@ -272,10 +277,10 @@ if (OperatingSystem.IsAndroidVersionAtLeast(23))
 else
 {
     // Pre-23 devices do not support Icon-based actions.
-    builder.AddAction(new Notification.Action.Builder(global::Android.Resource.Drawable.IcMediaPlay, playLabel, playPending).Build());
+    builder.AddAction(new Notification.Action.Builder(_isPlaying ? global::Android.Resource.Drawable.IcMediaPause : global::Android.Resource.Drawable.IcMediaPlay, playLabel, playPending).Build());
     builder.AddAction(new Notification.Action.Builder(global::Android.Resource.Drawable.IcDelete, stopLabel, stopPending).Build());
 
-    if (_isConnected)
+    if (_isConnected || _monitoringRunId < 0)
     {
         builder.AddAction(new Notification.Action.Builder(global::Android.Resource.Drawable.IcMediaPrevious, prevLabel, prevPending).Build());
         builder.AddAction(new Notification.Action.Builder(global::Android.Resource.Drawable.IcMediaNext, nextLabel, nextPending).Build());
@@ -390,8 +395,7 @@ private static void EnsureChannel(Context context)
 
             public override void OnPause()
             {
-                // App semantics: Pause maps to Stop and Disconnect.
-                HandleAction(runId, MediaActionReceiver.ActionStop);
+                HandleAction(runId, MediaActionReceiver.ActionPause);
             }
 
             public override void OnSkipToNext()

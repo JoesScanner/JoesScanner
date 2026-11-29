@@ -7,6 +7,64 @@ internal static partial class WordPressOwnershipTests
 {
     private static readonly DateTimeOffset VerificationStart = DateTimeOffset.Parse("2026-11-24T12:00:00Z");
 
+    internal static async Task DesktopResumeAuthorization()
+    {
+        foreach (var scenario in new[] { "before", "deadline", "after", "replacement", "independent", "retired owner", "canceled" })
+        {
+            using var fixture = new SavedCredentialTests.Fixture();
+            var settings = fixture.Load();
+            SignIn(settings, "original", "test-session");
+            var clock = new EntitlementClock(VerificationStart);
+            int requests = 0;
+            using var client = new HttpClient(new StubHandler(_ => { requests++; return VerifiedResponse(clock, 2); }));
+            using var service = new SubscriptionService(settings, new TelemetryStub(settings), client, clock);
+            Check((await service.EnsureSubscriptionAsync(default)).IsAllowed, "Expected a verified cached grant.");
+            using var access = HostedEntitlement.For(settings).Protect(default, clock);
+            using var lifetime = new CancellationTokenSource();
+            var completion = new PlaybackCompletion();
+            if (scenario != "independent") completion.ValidateGrant = access.Validate;
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int plays = 0;
+            bool current = true;
+            bool released = false;
+            async Task RunPlayer()
+            {
+                try
+                {
+                    using var transport = completion.ObserveNativeTransport(lifetime.Token, () => current,
+                        () => { }, () => plays++, finished);
+                    await finished.Task.WaitAsync(lifetime.Token);
+                }
+                finally { released = true; }
+            }
+            var playback = RunPlayer();
+            completion.Pause.Set(true);
+            var deadline = TimeSpan.FromHours(24);
+            if (scenario == "before") deadline -= TimeSpan.FromSeconds(1);
+            if (scenario == "after") deadline += TimeSpan.FromSeconds(1);
+            clock.Advance(scenario is "replacement" or "retired owner" or "canceled" ? TimeSpan.FromMinutes(1) : deadline, deliverTimers: false);
+            Check(!access.Token.IsCancellationRequested, "Expiry timer was delivered early.");
+            if (scenario == "replacement") SignIn(settings, "replacement", "second-session");
+            if (scenario == "retired owner") current = false;
+            if (scenario == "canceled") lifetime.Cancel();
+            completion.Pause.Set(false);
+            if (scenario is "before" or "independent")
+            {
+                Check(plays == 2, "Authorized resume must issue Play.");
+                finished.SetResult();
+                await playback;
+            }
+            else
+            {
+                try { await playback.WaitAsync(Timeout); }
+                catch (RecordingAccessException) { }
+                catch (OperationCanceledException) { }
+                Check(plays == 1 && (playback.IsFaulted || playback.IsCanceled), "Denied resume issued Play or lost its failure.");
+            }
+            Check(released && requests == 1, "Playback must release resources without an online refresh.");
+        }
+    }
+
     internal static async Task GraceAcrossHostedFeatures()
     {
         using var fixture = new SavedCredentialTests.Fixture();
@@ -437,12 +495,13 @@ internal static partial class WordPressOwnershipTests
             }
         }
 
-        internal void Advance(TimeSpan elapsed)
+        internal void Advance(TimeSpan elapsed, bool deliverTimers = true)
         {
             ClockTimer[] ready;
             lock (_gate)
             {
                 _now += elapsed;
+                if (!deliverTimers) return;
                 ready = _timers.Where(timer => timer.DueAt <= _now).ToArray();
                 foreach (var timer in ready)
                     timer.DueAt = null;

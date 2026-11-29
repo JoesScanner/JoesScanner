@@ -1,4 +1,4 @@
-﻿using Android.App;
+using Android.App;
 using Android.Content;
 using Android.OS;
 using JoesScanner.Services;
@@ -34,7 +34,7 @@ namespace JoesScanner.Platforms.Android.Services
                 return StartCommandResult.NotSticky;
             }
 
-            if (Promote(notificationId, runId, publishMedia: runId > 0))
+            if (Promote(notificationId, runId, publishMedia: true))
             {
                 _runId = runId;
                 ownership.Promote(runId, this);

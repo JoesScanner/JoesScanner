@@ -146,7 +146,7 @@ public partial class MainViewModel
             return false;
         if (revision == _readyCountRevision)
             PublishReadyCount(count);
-        if (scopes.Length == 0 || !_backlog.JumpPending || ManualBacklogExemption)
+        if (IsLiveInterruptionBlockingPlayback || scopes.Length == 0 || !_backlog.JumpPending || ManualBacklogExemption)
             return false;
 
         // The journal reserves the edge in arrival order after the current

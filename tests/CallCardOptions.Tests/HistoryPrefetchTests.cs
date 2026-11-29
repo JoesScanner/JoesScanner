@@ -109,7 +109,7 @@ internal static partial class HistoryPlaybackDispatcherTests
         await dispatcher.DispatchAsync(() =>
         {
             LiveHistoryHandoffTests.Check(history.ShowHistoryStopButton && history.IsStopEnabled &&
-                !history.ShowHistoryPlayButton && !history.IsPlayEnabled, "Active playback and paging must retain Stop.");
+                history.IsPlayEnabled, "Active playback and paging must retain Stop.");
             history.MobilePlaybackRequiresPlay = true;
             LiveHistoryHandoffTests.Check(history.ShowHistoryStopButton && history.IsStopEnabled &&
                 history.ShowHistoryPlayButton && history.IsPlayEnabled, "An interrupted mobile player must retain resume while paging.");

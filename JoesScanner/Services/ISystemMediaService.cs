@@ -7,11 +7,11 @@ namespace JoesScanner.Services
         // Called by the app to register the actions the OS can invoke.
         // Semantics for this app:
         // - Play = Connect
-        // - Pause or Stop = Disconnect
+        // - Pause = Suspend playback; Stop = Disconnect
         // - Next and Previous = queue navigation
         void SetHandlers(
             Func<Task> onPlay,
-            Func<Task> onStop,
+            Func<Task> onStop, Func<Task> onPause,
             Func<Task>? onNext = null,
             Func<Task>? onPrevious = null);
 
@@ -32,6 +32,7 @@ namespace JoesScanner.Services
 
         // Notify the platform media layer when a clip actually starts or stops playing.
         Task SetClipPlaybackStateAsync(bool isPlaying, bool audioEnabled, string reason);
+
 
         // Clear metadata and reset state.
         void Clear();

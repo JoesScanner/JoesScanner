@@ -288,6 +288,7 @@ namespace JoesScanner.Services
             try { previous?.Pause(); } catch { }
             var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
+            IDisposable? transport = null;
             void OnEnded(object? s, object e)
             {
                 if (completion.Confirm(cancellationToken))
@@ -308,6 +309,8 @@ namespace JoesScanner.Services
 
             try
             {
+                player.CommandManager.IsEnabled = false;
+                player.SystemMediaTransportControls.IsEnabled = false;
                 player.MediaEnded += OnEnded;
                 player.MediaFailed += OnFailed;
                 player.PlaybackSession.PlaybackStateChanged += OnPlaybackStateChanged;
@@ -320,7 +323,8 @@ namespace JoesScanner.Services
                     try { player.Volume = Clamp01(1.0); } catch { }
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                player.Play();
+                transport = completion.ObserveNativeTransport(cancellationToken,
+                    () => ReferenceEquals(Volatile.Read(ref _windowsPlayer), player), player.Pause, player.Play, tcs);
 
                 if (prepared.StaticFilterEnabled || (prepared.ToneFilterEnabled && prepared.ToneDuckSegments.Count > 0))
                     _ = ApplyDynamicVolumeWindowsAsync(prepared, player, cancellationToken);
@@ -332,13 +336,13 @@ namespace JoesScanner.Services
             }
 
             return WaitWithCleanupAsync(tcs.Task, cancellationToken, () =>
-            {
-                try { player.MediaEnded -= OnEnded; } catch { }
-                try { player.MediaFailed -= OnFailed; } catch { }
-                try { player.PlaybackSession.PlaybackStateChanged -= OnPlaybackStateChanged; } catch { }
-                Interlocked.CompareExchange(ref _windowsPlayer, null, player);
-                player.Dispose();
-            });
+                NativePlayerCleanup.Release(ref _windowsPlayer, player, () =>
+                {
+                    transport?.Dispose();
+                    player.MediaEnded -= OnEnded;
+                    player.MediaFailed -= OnFailed;
+                    player.PlaybackSession.PlaybackStateChanged -= OnPlaybackStateChanged;
+                }));
         }
 
         private Task StopOnWindowsAsync()
@@ -440,26 +444,30 @@ namespace JoesScanner.Services
             using var routeWatch = AndroidAudioEnvironment.Watch(context, _settings);
             AndroidAudioEnvironment.ReadCallMode(manager);
             var mode = _settings.MobileAudio.Mode;
+            var bookmark = new MobilePausePosition();
+            using var intent = completion.Pause.Observe(bookmark.OnPauseChanged);
             while (true)
             {
                 token.ThrowIfCancellationRequested();
+                await completion.Pause.WaitAsync(token);
+                completion.ValidateAccess(token);
                 using var player = new Android.Media.MediaPlayer();
                 using var attempt = new MobileRecordingAttempt(completion);
                 try
                 {
                     player.SetWakeMode(context, global::Android.OS.WakeLockFlags.Partial);
-                    await PlayAndroidPlayerAsync(context, manager, player, prepared, rate, mode, token, completion, attempt);
+                    await PlayAndroidPlayerAsync(context, manager, player, prepared, rate, mode, token, completion, attempt, bookmark);
                 }
                 finally { player.Release(); }
                 if (!attempt.WasInterrupted)
                     return;
-                AppLog.Add("Android audio: restarting the interrupted recording from the beginning.");
+                AppLog.Add("Android audio: recreating the interrupted recording player.");
             }
         }
 
         private async Task PlayAndroidPlayerAsync(Context context, AudioManager manager, Android.Media.MediaPlayer player,
             PreparedAudio prepared, double rate, MobileAudioMode mode, CancellationToken token, PlaybackCompletion completion,
-            MobileRecordingAttempt attempt)
+            MobileRecordingAttempt attempt, MobilePausePosition bookmark)
         {
             using var builder = new AudioAttributes.Builder();
             builder.SetUsage(AudioUsageKind.Media);
@@ -524,6 +532,7 @@ namespace JoesScanner.Services
                 player.PrepareAsync();
                 await ready.Task.WaitAsync(TimeSpan.FromSeconds(90), token);
 
+                var startedThisPlayer = false;
                 Task? duckingDeadline = null;
                 using var playerRoute = AndroidAudioEnvironment.WatchPlayer(player);
                 while (true)
@@ -535,6 +544,11 @@ namespace JoesScanner.Services
                         return;
                     }
 
+                    if (completion.Pause.IsPaused)
+                    {
+                        await completion.Pause.WaitAsync(token);
+                        continue;
+                    }
                     var focusMode = duckingDeadline?.IsCompleted == true ? MobileAudioMode.MixNormally : mode;
                     if (!CanPlayAndroidAudio(focusMode))
                     {
@@ -549,7 +563,7 @@ namespace JoesScanner.Services
                     using var focus = new AndroidClipFocus(manager, completion);
                     focus.LostAudibility += Interrupt;
                     focus.Request(focusMode, attributes);
-                    while (!finished.Task.IsCompleted && CanKeepAndroidFocus(focusMode))
+                    while (!finished.Task.IsCompleted && !completion.Pause.IsPaused && CanKeepAndroidFocus(focusMode))
                     {
                         token.ThrowIfCancellationRequested();
                         var action = AndroidAudioEnvironment.GetFocusAction(focus.Status, requestCallRevision);
@@ -581,17 +595,45 @@ namespace JoesScanner.Services
                             if (duckingDeadline.IsCompleted)
                                 break;
                         }
+                        if (!startedThisPlayer && bookmark.ResumeSeconds is { } position)
+                        {
+                            await SeekAndroidPausedPositionAsync(player, position, token);
+                            if (completion.Pause.IsPaused || !CanKeepAndroidFocus(focusMode) || attempt.WasInterrupted)
+                                continue;
+                        }
+                        token.ThrowIfCancellationRequested();
                         await PlayAndroidSegmentAsync(manager, player, playerRoute, prepared, focusMode, rate, focus, finished.Task,
-                            focusMode == MobileAudioMode.MixAndDuck ? duckingDeadline : null, token, completion, attempt);
+                            focusMode == MobileAudioMode.MixAndDuck ? duckingDeadline : null, token, completion, attempt, bookmark);
+                        startedThisPlayer |= attempt.HasStarted;
                     }
                 }
             }
         }
 
+        private static async Task SeekAndroidPausedPositionAsync(Android.Media.MediaPlayer player, double seconds, CancellationToken token)
+        {
+            var target = (int)Math.Round(seconds * 1000);
+            var sought = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnSeekComplete(object? sender, EventArgs args) => sought.TrySetResult();
+            player.SeekComplete += OnSeekComplete;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                    player.SeekTo(target, MediaPlayerSeekMode.Closest);
+                else
+                    player.SeekTo(target);
+                await sought.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+                if (Math.Abs(player.CurrentPosition - target) > 250)
+                    throw new IOException("Could not restore the paused recording position.");
+            }
+            finally { player.SeekComplete -= OnSeekComplete; }
+        }
+
         private async Task PlayAndroidSegmentAsync(AudioManager manager, Android.Media.MediaPlayer player,
             AndroidAudioEnvironment.PlayerRouteWatch playerRoute, PreparedAudio prepared, MobileAudioMode mode, double rate,
             AndroidClipFocus focus, Task finished, Task? duckingDeadline, CancellationToken token, PlaybackCompletion completion,
-            MobileRecordingAttempt attempt)
+            MobileRecordingAttempt attempt, MobilePausePosition bookmark)
         {
             var playing = false;
             var showPlayingState = false;
@@ -609,7 +651,10 @@ namespace JoesScanner.Services
                         if (token.IsCancellationRequested)
                             player.Stop();
                         else
+                        {
                             player.Pause();
+                            bookmark.Observe(player.CurrentPosition / 1000d);
+                        }
                     }
                 }
                 catch (Java.Lang.IllegalStateException ex)
@@ -622,7 +667,7 @@ namespace JoesScanner.Services
                 }
             }
 
-            bool MayContinue() => !token.IsCancellationRequested && duckingDeadline?.IsCompleted != true &&
+            bool MayContinue() => !completion.Pause.IsPaused && !token.IsCancellationRequested && duckingDeadline?.IsCompleted != true &&
                 CanPlayAndroidAudio(mode) && focus.Status == AndroidClipFocusStatus.Granted;
             void OnEligibilityChanged()
             {
@@ -638,6 +683,7 @@ namespace JoesScanner.Services
                     progress.BufferingChanged(args.What == MediaInfo.BufferingStart, elapsed.Elapsed);
             }
 
+            using var transport = completion.Pause.Observe(paused => { if (paused) Pause(); });
             using var audibleSegment = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task? volume = null;
             player.Info += OnInfo;
@@ -656,8 +702,10 @@ namespace JoesScanner.Services
 
                 // The planned duck-to-mix handoff keeps this player and position.
                 var playbackLimit = TimeSpan.FromSeconds(Math.Clamp((player.Duration / 1000d / rate * 2) + 120, 180, 10800));
+                completion.ValidateAccess(token);
                 attempt.Start();
                 player.Start();
+                bookmark.Started();
                 completion.NotifyStarted(token);
                 playing = true;
                 try
@@ -686,6 +734,7 @@ namespace JoesScanner.Services
                     playerRoute.ReadInitialRoute();
                     if (!playing)
                         break;
+                    bookmark.Observe(player.CurrentPosition / 1000d);
                     if (progress.IsStalled(player.CurrentPosition, elapsed.Elapsed))
                         throw new TimeoutException("Android audio stalled. Press Play to retry this recording.");
                     if (elapsed.Elapsed >= playbackLimit)
@@ -893,12 +942,12 @@ namespace JoesScanner.Services
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                player.Play();
-                completion.NotifyStarted(cancellationToken);
-                try { AppLog.Add(() => $"Audio(iOS): player.Play invoked. mixEnabled={mixEnabled} rate={playbackRate}"); } catch { }
-
-                try { player.Rate = (float)playbackRate; } catch { }
-                try { AppLog.Add(() => $"Audio(iOS): player.Rate applied={player.Rate}"); } catch { }
+                using var transport = completion.ObserveNativeTransport(cancellationToken,
+                    () => ReferenceEquals(Volatile.Read(ref _iosPlayer), player), player.Pause, () =>
+                    {
+                        player.PlayImmediatelyAtRate((float)playbackRate);
+                        completion.NotifyStarted(cancellationToken);
+                    }, tcs);
 
                 if (prepared.StaticFilterEnabled || (prepared.ToneFilterEnabled && prepared.ToneDuckSegments.Count > 0))
                     _ = ApplyDynamicVolumeAppleAsync(prepared, player, cancellationToken);

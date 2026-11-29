@@ -81,8 +81,8 @@
                                     Source="mc_previous.png"
                                     Command="{Binding PreviousCallCommand}"
                                     BackgroundColor="Transparent"
-                                    HeightRequest="60"
-                                    WidthRequest="60"
+                                    HeightRequest="38"
+                                    WidthRequest="38"
                                     Padding="0"
                                     AutomationId="MediaPrevious"
                                     SemanticProperties.Description="Previous call"
@@ -92,19 +92,29 @@
                                     Source="{Binding MediaPlayStopIcon}"
                                     Command="{Binding ToggleConnectionCommand}"
                                     BackgroundColor="Transparent"
-                                    HeightRequest="60"
-                                    WidthRequest="60"
+                                    HeightRequest="38"
+                                    WidthRequest="38"
                                     Padding="0"
                                     AutomationId="MediaPlayStop"
                                     SemanticProperties.Description="{Binding MediaPlayStopDescription}"
                                     ToolTipProperties.Text="{Binding MediaPlayStopDescription}" />
 
                                 <ImageButton
+                                    Source="mc_stop.png"
+                                    Command="{Binding StopCommand}"
+                                    BackgroundColor="Transparent"
+                                    HeightRequest="38"
+                                    WidthRequest="38"
+                                    Padding="0"
+                                    AutomationId="MediaStop"
+                                    SemanticProperties.Description="Stop monitoring"
+                                    ToolTipProperties.Text="Stop monitoring" />
+                                <ImageButton
                                     Source="mc_next.png"
                                     Command="{Binding NextCallCommand}"
                                     BackgroundColor="Transparent"
-                                    HeightRequest="60"
-                                    WidthRequest="60"
+                                    HeightRequest="38"
+                                    WidthRequest="38"
                                     Padding="0"
                                     AutomationId="MediaNext"
                                     SemanticProperties.Description="Next call"
@@ -114,8 +124,8 @@
                                     Source="mc_jump_to_live.png"
                                     Command="{Binding JumpToLiveCommand}"
                                     BackgroundColor="Transparent"
-                                    HeightRequest="60"
-                                    WidthRequest="60"
+                                    HeightRequest="38"
+                                    WidthRequest="38"
                                     Padding="0"
                                     AutomationId="MediaJumpToLive"
                                     SemanticProperties.Description="Jump to live"
@@ -125,8 +135,8 @@
                                     Source="mc_volume.png"
                                     Clicked="OnAudioMenuClicked"
                                     BackgroundColor="Transparent"
-                                    HeightRequest="60"
-                                    WidthRequest="60"
+                                    HeightRequest="38"
+                                    WidthRequest="38"
                                     Padding="0"
                                     AutomationId="MediaVolume"
                                     SemanticProperties.Description="Audio options"
@@ -195,7 +205,7 @@
                                    HorizontalTextAlignment="Center" />
                             <HorizontalStackLayout HorizontalOptions="Center" Spacing="8" Margin="0,0,0,4">
                                 <Button IsVisible="{Binding CanRetryPlayback}" Command="{Binding RetryPlaybackCommand}" Text="Retry audio" />
-                                <Button IsVisible="{Binding ShowPausedPlaybackActions}" Command="{Binding StopCommand}" Text="Stop monitoring" />
+
                                 <Button IsVisible="{Binding CanSkipUnavailableRecording}"
                                         Command="{Binding SkipUnavailableRecordingCommand}"
                                         Text="Skip recording" />
@@ -229,7 +239,7 @@
                     </Grid>
 
                 <Grid x:Name="UnifiedLiveHost" Grid.Row="1" RowDefinitions="Auto,*">
-                <controls:LivePlaybackPinView x:Name="UnifiedPlaybackPin" />
+
                 <controls:LiveCollectionView x:Name="FavoritesCallsView" Grid.Row="1" AutomationId="FavoritesLiveCalls"
                                 IsVisible="False" SelectionMode="None" ItemsUpdatingScrollMode="KeepScrollOffset"
                                 ItemSizingStrategy="MeasureAllItems"
@@ -244,7 +254,7 @@
                     Grid.Row="1"
                     x:Name="CallsView"
                     AutomationId="CombinedLiveCalls"
-                    ReadingSource="{Binding Calls}"
+
                     SelectionMode="None"
                     ItemsUpdatingScrollMode="KeepScrollOffset"
                     ItemSizingStrategy="MeasureAllItems"
@@ -628,47 +638,7 @@
 </VerticalStackLayout>
 
 
-    <!-- Audio speed menu overlay (reliable on Windows, no Navigation or ActionSheet) -->
-    <Grid
-        x:Name="AudioMenuOverlay"
-        Grid.RowSpan="2"
-        IsVisible="False"
-        BackgroundColor="#66000000"
-        ZIndex="999">
 
-        <!-- Backdrop -->
-        <BoxView
-            BackgroundColor="Transparent">
-            <BoxView.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnAudioMenuBackdropTapped" />
-            </BoxView.GestureRecognizers>
-        </BoxView>
-
-        <!-- Menu panel -->
-        <Border
-            ZIndex="1000"
-            BackgroundColor="#0D0D28"
-            StrokeThickness="0"
-            Padding="10"
-            HorizontalOptions="Center"
-            VerticalOptions="Start"
-            Margin="0,60,0,0">
-
-            <Border.StrokeShape>
-                <RoundRectangle CornerRadius="12" />
-            </Border.StrokeShape>
-
-            <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
-                <Button Text="Off" Clicked="OnAudioMenuOptionClicked" CommandParameter="Off" WidthRequest="88" HeightRequest="34" Padding="8,2" FontAttributes="Bold" FontSize="13" BackgroundColor="#2563eb" TextColor="White" BorderColor="#93c5fd" BorderWidth="1" CornerRadius="10" HorizontalOptions="Center" />
-                <Button Text="1x" Clicked="OnAudioMenuOptionClicked" CommandParameter="0" WidthRequest="88" HeightRequest="34" Padding="8,2" FontAttributes="Bold" FontSize="13" BackgroundColor="#2563eb" TextColor="White" BorderColor="#93c5fd" BorderWidth="1" CornerRadius="10" HorizontalOptions="Center" />
-                <Button Text="1.25x" Clicked="OnAudioMenuOptionClicked" CommandParameter="1" WidthRequest="88" HeightRequest="34" Padding="8,2" FontAttributes="Bold" FontSize="13" BackgroundColor="#2563eb" TextColor="White" BorderColor="#93c5fd" BorderWidth="1" CornerRadius="10" HorizontalOptions="Center" />
-                <Button Text="1.5x" Clicked="OnAudioMenuOptionClicked" CommandParameter="2" WidthRequest="88" HeightRequest="34" Padding="8,2" FontAttributes="Bold" FontSize="13" BackgroundColor="#2563eb" TextColor="White" BorderColor="#93c5fd" BorderWidth="1" CornerRadius="10" HorizontalOptions="Center" />
-                <Button Text="1.75x" Clicked="OnAudioMenuOptionClicked" CommandParameter="3" WidthRequest="88" HeightRequest="34" Padding="8,2" FontAttributes="Bold" FontSize="13" BackgroundColor="#2563eb" TextColor="White" BorderColor="#93c5fd" BorderWidth="1" CornerRadius="10" HorizontalOptions="Center" />
-                <Button Text="2x" Clicked="OnAudioMenuOptionClicked" CommandParameter="4" WidthRequest="88" HeightRequest="34" Padding="8,2" FontAttributes="Bold" FontSize="13" BackgroundColor="#2563eb" TextColor="White" BorderColor="#93c5fd" BorderWidth="1" CornerRadius="10" HorizontalOptions="Center" />
-            </VerticalStackLayout>
-        </Border>
-
-    </Grid>
-
+    <controls:AudioOptionsMenu x:Name="AudioOptions" Grid.RowSpan="2" IsVisible="False" ZIndex="999" />
 </Grid>
 </ContentPage>

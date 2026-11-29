@@ -6,6 +6,8 @@ internal sealed class LivePlaybackRequests
 {
     private Request? _current;
 
+    internal Request? Current => _current is { CanContinue: true } request ? request : null;
+
     public bool HasManualSelection => _current?.IsManual == true;
 
     public Request Begin(bool manual, CancellationToken ownership = default)

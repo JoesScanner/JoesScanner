@@ -76,6 +76,11 @@ internal sealed class LiveInterruptionRecovery(TimeProvider clock, Action<LiveIn
     internal void Reset()
     {
         _blocked = 0;
+        DiscardRecovery();
+    }
+
+    internal void DiscardRecovery()
+    {
         _recoveredAt = null;
         if (_checkpoint != null)
             Save(null);

@@ -21,6 +21,24 @@ if (args.Length == 3 && args[0] == "--settings-crash-probe")
     return;
 }
 
+await MediaControlsTests.RunAsync();
+
+var liveIntent = new PlaybackPause();
+var historyIntent = new PlaybackPause();
+liveIntent.Set(true);
+var nativeTransitions = new List<bool>();
+using (liveIntent.Observe(nativeTransitions.Add))
+{
+    historyIntent.Set(true);
+    historyIntent.Set(false);
+    if (!liveIntent.IsPaused) throw new Exception("History changed Live pause intent.");
+    liveIntent.Set(false);
+    liveIntent.Set(false);
+}
+liveIntent.Set(true);
+if (!nativeTransitions.SequenceEqual([true, false])) throw new Exception("A retired attempt received a transport command.");
+Console.WriteLine("PASS Paused preparation, owner isolation, idempotent resume and retired native callbacks");
+
 await AndroidAudioTests.RunAsync();
 await IosAudioTests.RunAsync();
 await MonitoringLifecycleTests.RunAsync();

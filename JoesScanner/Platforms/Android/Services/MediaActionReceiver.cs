@@ -4,17 +4,18 @@ using global::Android.Content;
 namespace JoesScanner.Platforms.Android.Services
 {
     // Handles explicit media notification actions. Route changes use a runtime receiver.
-    // Maps Play to Connect, Stop to Disconnect via AndroidMediaCenter.
     [global::Android.Content.BroadcastReceiverAttribute(Enabled = true, Exported = false)]
     [global::Android.App.IntentFilterAttribute(new[]
     {
         MediaActionReceiver.ActionPlay,
+        MediaActionReceiver.ActionPause,
         MediaActionReceiver.ActionStop,
         MediaActionReceiver.ActionNext,
         MediaActionReceiver.ActionPrevious
     })]
     public sealed class MediaActionReceiver : global::Android.Content.BroadcastReceiver
     {
+        public const string ActionPause = "com.joesscanner.action.PAUSE";
         public const string ActionPlay = "com.joesscanner.action.PLAY";
         public const string ActionStop = "com.joesscanner.action.STOP";
         public const string ActionNext = "com.joesscanner.action.NEXT";

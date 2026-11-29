@@ -84,7 +84,6 @@ internal sealed partial class LiveReadingSmokeApplication : Application
         var reader = favorites ? display.FavoritesReader : display.CombinedReader;
         var header = new LiveRecorderHeader(_north, new Label { Text = "North" }, new Label { Text = "Online" });
         var newCalls = header.NewCalls;
-        var pin = new LivePlaybackPinView();
 
         var list = new LiveCollectionView
         {
@@ -105,7 +104,6 @@ internal sealed partial class LiveReadingSmokeApplication : Application
         var grid = new Grid { RowDefinitions = [new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto),
             new RowDefinition(GridLength.Star)] };
         grid.Add(header);
-        grid.Add(pin, 0, 1);
         grid.Add(list, 0, 2);
         page.Content = grid;
         window.Page = page;
@@ -156,15 +154,15 @@ internal sealed partial class LiveReadingSmokeApplication : Application
 
             var origin = WindowTop(native);
             var viewportHeight = native.ViewportHeight;
-            var active = new CallItem("Active recording outside the display window.");
-            pin.Present(active);
-            await WaitForAsync(() => pin.Content is { IsVisible: true, Height: > 0 }, "the native pin to be displayed");
-            Check(ReferenceEquals(pin.Card, active) && SameViewport() && AtAnchor() && reader.UnseenCount == 5,
-                "Showing the active pin changed the reader's viewport or New Calls.");
-            pin.Present(null);
-            await Task.Delay(50);
-            Check(pin.Card == null && pin.Content is { IsVisible: false } && SameViewport() && AtAnchor() && reader.UnseenCount == 5,
-                "Clearing the active pin changed the reader's viewport or New Calls.");
+            var active = new CallItem("Active recording outside the display window.") { ServerId = _north };
+            display.PinAutomatic(active);
+            await WaitForAsync(() => reader.Cards[0] == active && AtAnchor() && !reader.HasQueuedUpdate,
+                "automatic pin and reading anchor");
+            Check(SameViewport() && reader.UnseenCount == 5, "Pinning changed the reading surface or New Calls.");
+            display.PinAutomatic(null);
+            await WaitForAsync(() => !reader.Cards.Contains(active) && AtAnchor() && !reader.HasQueuedUpdate,
+                "unpinned chronological projection and reading anchor");
+            Check(SameViewport() && reader.UnseenCount == 5, "Unpinning changed the reading surface or New Calls.");
             Console.WriteLine($"PASS Native Windows pin appearance and removal kept the viewport at {origin:0.0} DIPs and New Calls (5)");
 
             var transcript = realized.Single(label => ReferenceEquals(label.BindingContext, anchor.Card));

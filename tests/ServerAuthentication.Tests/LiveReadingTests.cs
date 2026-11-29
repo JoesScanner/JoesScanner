@@ -15,6 +15,26 @@ internal static partial class MobileRecoveryTests
         display.Observe();
         reader.Open();
 
+        var outside = new CallItem { ServerId = server, BackendId = "evicted-pin" };
+        display.PinAutomatic(outside);
+        display.PinAutomatic(null, outside);
+        Check(display.CombinedCards[0] == outside, "Manual takeover moved the evicted pin.");
+        var arrival = new CallItem { ServerId = server, BackendId = "after-takeover" };
+        Admit(display, arrival);
+        Check(display.CombinedCards[0] == arrival && display.CombinedCards[1] == outside &&
+            !display.Combined.Contains(outside), "Manual selection moved on arrival or entered the canonical queue.");
+        display.PinAutomatic(null);
+        Console.WriteLine("PASS Evicted pin retains its slot on manual selection and yields to later arrivals");
+        var nativeActive = display.Combined[2];
+        display.PinAutomatic(nativeActive);
+        Check(display.CombinedCards[0] == nativeActive && display.Combined[2] == nativeActive,
+            "An automatic pin must only move the presentation.");
+        Admit(display, new() { ServerId = server, BackendId = "pinned-arrival" });
+        Check(display.CombinedCards[0] == nativeActive && display.CombinedCards[1] == display.Combined[0] &&
+            display.CombinedCards.Count(card => card == nativeActive) == 1, "Arrivals must stay beneath one active card.");
+        display.PinAutomatic(null);
+        Check(display.CombinedCards.SequenceEqual(display.Combined), "Releasing the automatic pin must restore canonical order.");
+
         Admit(display, new() { ServerId = server, BackendId = "top-arrival" });
         reader.List.Move(100); // A native layout can shift the previous first card.
         reader.List.Dispatcher.Drain();
@@ -29,6 +49,12 @@ internal static partial class MobileRecoveryTests
         Check(!reader.State.IsFollowing && reader.State.ResolveAnchor() is { Index: 1, Top: -1 },
             "A first visible index of one must remain in reading mode.");
 
+        display.PinAutomatic(display.Combined[^1]);
+        reader.List.Dispatcher.Drain();
+        Check(!reader.State.IsFollowing && reader.State.ResolveAnchor()?.Card == anchor,
+            "Moving the automatic card must preserve the older reader anchor.");
+        display.PinAutomatic(null);
+        reader.List.Dispatcher.Drain();
         for (var i = 0; i < 5; i++)
             Admit(display, new() { ServerId = server, BackendId = $"new-{i}" });
         display.Combined.Insert(0, new() { ServerId = server, BackendId = "restored-from-durable" });

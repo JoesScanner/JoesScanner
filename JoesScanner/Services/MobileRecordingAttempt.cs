@@ -35,3 +35,29 @@ internal sealed class MobileRecordingAttempt(PlaybackCompletion completion) : ID
 
     public void Dispose() => Reject();
 }
+
+// Owned by one recording on the mobile audio dispatcher. A replacement player
+// can be prepared more than once before focus, authorization and Play coincide.
+internal sealed class MobilePausePosition
+{
+    private double seconds;
+    private bool preserve;
+
+    internal void OnPauseChanged(bool paused)
+    {
+        if (paused) preserve = true;
+    }
+
+    internal void Observe(double position)
+    {
+        if (double.IsFinite(position) && position > 0) seconds = position;
+    }
+
+    internal double? ResumeSeconds => preserve && seconds > 0 ? seconds : null;
+
+    internal void Started()
+    {
+        preserve = false;
+        seconds = 0;
+    }
+}

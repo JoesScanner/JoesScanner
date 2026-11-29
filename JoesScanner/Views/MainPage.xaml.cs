@@ -69,98 +69,11 @@ namespace JoesScanner.Views
 
             Unloaded += OnPageUnloaded;
         }
-        private bool _isAudioMenuOpen;
-
-        private void OnAudioMenuClicked(object? sender, EventArgs e)
-        {
-            if (_isAudioMenuOpen)
-                return;
-
-            _isAudioMenuOpen = true;
-
-            try
-            {
-                AppLog.Add(() => "Audio(UI): Speaker button clicked. Toggling audio menu overlay.");
-
-                MainThread.BeginInvokeOnMainThread(() =>
-                {
-                    try
-                    {
-                        AudioMenuOverlay.IsVisible = !AudioMenuOverlay.IsVisible;
-                    }
-                    catch (Exception ex)
-                    {
-                        try
-                        {
-                            AppLog.Add(() => $"Audio(UI): Overlay toggle error. {DiagnosticRedaction.Describe(ex)}");
-                        }
-                        catch
-                        {
-                        }
-                    }
-                });
-            }
-            catch
-            {
-            }
-            finally
-            {
-                _isAudioMenuOpen = false;
-            }
-        }
-
-        private void OnAudioMenuBackdropTapped(object? sender, TappedEventArgs e)
-        {
-            try
-            {
-                MainThread.BeginInvokeOnMainThread(() =>
-                {
-                    AudioMenuOverlay.IsVisible = false;
-                });
-            }
-            catch
-            {
-            }
-        }
-
-        private async void OnAudioMenuOptionClicked(object? sender, EventArgs e)
-        {
-            try
-            {
-                var button = sender as Button;
-                var param = button?.CommandParameter?.ToString();
-
-                double? speedStep = null;
-                if (!string.IsNullOrWhiteSpace(param) && !string.Equals(param, "Off", StringComparison.OrdinalIgnoreCase))
-                {
-                    // PlaybackSpeedStep in this app is a step index:
-                    // 0 = 1x, 1 = 1.25x, 2 = 1.5x, 3 = 1.75x, 4 = 2x
-                    if (int.TryParse(param, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedStep))
-                    {
-                        speedStep = parsedStep;
-                    }
-                }
-
-                AppLog.Add(() => $"Audio(UI): Audio menu option clicked. Value={(speedStep.HasValue ? speedStep.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "Off")}");
-
-                AudioMenuOverlay.IsVisible = false;
-
-                await _viewModel.ApplyAudioMenuSelectionAsync(speedStep);
-            }
-            catch (Exception ex)
-            {
-                try
-                {
-                    AppLog.Add(() => $"Audio(UI): Audio menu option error. {DiagnosticRedaction.Describe(ex)}");
-                }
-                catch
-                {
-                }
-            }
-        }
 
 
-        
+        private void OnAudioMenuClicked(object? sender, EventArgs e) =>
+            AudioOptions.Open(_viewModel.AudioEnabled ? _viewModel.PlaybackSpeedStep : null, _viewModel.ApplyAudioMenuSelectionAsync);
+
         private void UpdateMediaButtonsScrollWidth()
         {
             try
@@ -180,16 +93,12 @@ namespace JoesScanner.Views
                 if (available <= 0)
                     return;
 
-                // If content is smaller than available, shrink scrollview to content so there is no dead gap.
-                // If content is larger, clamp to available so the user can scroll.
-                var contentWidth = MediaButtonsStack.Width;
-                if (contentWidth <= 0)
-                {
-                    // Fallback estimate if not measured yet.
-                    contentWidth = 5 * 38;
-                }
-
-                var desired = Math.Min(contentWidth, available);
+                var buttons = MediaButtonsStack.Children.OfType<ImageButton>().ToArray();
+                if (buttons.Length == 0) return;
+                var size = Math.Min(38, Math.Max(1, Math.Floor((available - 3) / buttons.Length)));
+                foreach (var button in buttons)
+                    if (button.WidthRequest != size) button.WidthRequest = button.HeightRequest = size;
+                var desired = size * buttons.Length + 3;
 
                 if (desired < 0)
                     desired = 0;

@@ -7,6 +7,9 @@ namespace JoesScanner.Services
         private readonly PlaybackOwnership _playbackOwnership;
         private Func<Task>? _onPlay;
         private Func<Task>? _onStop;
+#if WINDOWS
+        private Func<Task>? _onPause;
+#endif
         private Func<Task>? _onNext;
         private Func<Task>? _onPrevious;
 
@@ -16,14 +19,32 @@ namespace JoesScanner.Services
             _playbackOwnership = playbackOwnership;
         }
 
-        public void SetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task>? onNext = null, Func<Task>? onPrevious = null)
+        public void SetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task> onPause, Func<Task>? onNext = null, Func<Task>? onPrevious = null)
         {
+            Func<Task> Route(MediaCommand command, Func<Task> live)
+            {
+                return () =>
+                {
+                    var lease = _playbackOwnership.Current;
+                    return MainThread.InvokeOnMainThreadAsync(() =>
+                        !_playbackOwnership.IsCurrent(lease) ? Task.CompletedTask :
+                        lease.IsLive ? live() : lease.Control?.Invoke(command) ?? Task.CompletedTask);
+                };
+            }
+            onPlay = Route(MediaCommand.Play, onPlay);
+            onPause = Route(MediaCommand.Pause, onPause);
+            onStop = Route(MediaCommand.Stop, onStop);
+            if (onNext != null) onNext = Route(MediaCommand.Next, onNext);
+            if (onPrevious != null) onPrevious = Route(MediaCommand.Previous, onPrevious);
             _onPlay = onPlay;
             _onStop = onStop;
+#if WINDOWS
+            _onPause = onPause;
+#endif
             _onNext = onNext;
             _onPrevious = onPrevious;
 
-            PlatformSetHandlers(onPlay, onStop, onNext, onPrevious);
+            PlatformSetHandlers(onPlay, onStop, onPause, onNext, onPrevious);
         }
 
         public Task StartSessionAsync(bool audioEnabled, long monitoringRunId)
@@ -61,10 +82,11 @@ namespace JoesScanner.Services
         {
             // History can play while monitoring stays connected, but it
             // doesn't publish a clip through Live's remote command handlers.
-            if (isPlaying && !_playbackOwnership.CanPublishLivePlayback)
+            if (isPlaying && _playbackOwnership.Current.IsLive && !_playbackOwnership.CanPublishLivePlayback)
                 return Task.CompletedTask;
             return PlatformSetClipPlaybackStateAsync(isPlaying, audioEnabled, reason ?? string.Empty);
         }
+
 
         public void Clear()
         {
@@ -132,7 +154,7 @@ namespace JoesScanner.Services
         }
 
         // Platform hooks
-        private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task>? onNext, Func<Task>? onPrevious);
+        private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task> onPause, Func<Task>? onNext, Func<Task>? onPrevious);
         private partial Task PlatformStartSessionAsync(bool audioEnabled, long monitoringRunId);
         private partial Task PlatformStopSessionAsync(long monitoringRunId);
         private partial void PlatformUpdateNowPlaying(NowPlayingMetadata metadata, bool audioEnabled);

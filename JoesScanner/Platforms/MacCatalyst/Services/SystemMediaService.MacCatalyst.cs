@@ -5,7 +5,7 @@ namespace JoesScanner.Services
     // If you later want Now Playing integration on macOS, we can add it here.
     public partial class SystemMediaService
     {
-        private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task>? onNext, Func<Task>? onPrevious)
+        private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task> onPause, Func<Task>? onNext, Func<Task>? onPrevious)
         {
         }
 

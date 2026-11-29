@@ -53,9 +53,14 @@ public partial class AudioPlaybackService
             throw new InvalidOperationException("iOS could not open the recording source.");
 
         var recording = new IosRecordingState();
+        var bookmark = new MobilePausePosition();
+        using var intent = completion.Pause.Observe(bookmark.OnPauseChanged);
+        var interrupted = false;
         while (!completion.Confirmed)
         {
+            await completion.Pause.WaitAsync(token);
             await IosAudioEnvironment.WaitUntilPlayableAsync(token);
+            completion.ValidateAccess(token);
             var generation = IosAudioEnvironment.MediaGeneration;
             using var item = new AVPlayerItem(source);
             using var player = new AVPlayer(item);
@@ -67,6 +72,7 @@ public partial class AudioPlaybackService
                 () => !token.IsCancellationRequested && observers.OwnsPlayback(player));
             while (generation == IosAudioEnvironment.MediaGeneration && !observers.RestartIfInterrupted())
             {
+                await completion.Pause.WaitAsync(token);
                 await IosAudioEnvironment.WaitForReleaseAsync(token);
                 await IosAudioEnvironment.WaitUntilPlayableAsync(token, observers.Terminal);
                 if (observers.Finished.IsCompletedSuccessfully)
@@ -76,6 +82,12 @@ public partial class AudioPlaybackService
                 if (observers.ProcessFailure())
                     break;
 
+                if (interrupted)
+                {
+                    recording.Restart();
+                    if (bookmark.ResumeSeconds is { } pausedAt) recording.Observe(pausedAt);
+                    interrupted = false;
+                }
                 if (recording.SeekTarget(player.CurrentTime.Seconds) is { } seconds)
                 {
                     var sought = await SeekForIosRecoveryAsync(player, seconds, token);
@@ -85,6 +97,8 @@ public partial class AudioPlaybackService
                     {
                         // A fresh item starts at zero even if the old player
                         // could not seek or report a useful position.
+                        if (bookmark.ResumeSeconds.HasValue)
+                            throw new IOException("Could not restore the paused recording position.");
                         recording.Restart();
                         break;
                     }
@@ -92,14 +106,15 @@ public partial class AudioPlaybackService
                         continue;
                 }
 
-                token.ThrowIfCancellationRequested();
+                if (completion.Pause.IsPaused) continue;
+                completion.ValidateAccess(token);
                 var selected = recording.SelectedMode(_settings.MobileAudio.Mode);
                 var mode = recording.ModeForActivation(selected);
                 var activationStarted = Stopwatch.GetTimestamp();
                 var lease = continuation.StartClip(selected, mode, out var handoffOutputs);
                 if (lease == 0)
                     continue;
-                if (observers.RestartIfInterrupted())
+                if (completion.Pause.IsPaused || observers.RestartIfInterrupted())
                 {
                     IosAudioEnvironment.ReleaseClip(lease);
                     break;
@@ -107,7 +122,7 @@ public partial class AudioPlaybackService
                 recording.Activated(mode);
 
                 var result = await PlayIosSegmentAsync(prepared, player, observers, recording, rate, generation, lease,
-                    mode, activationStarted, continuation, handoffOutputs, token);
+                    mode, activationStarted, continuation, handoffOutputs, token, bookmark);
                 if (result == IosSegmentResult.Completed)
                     return;
                 if (result == IosSegmentResult.Stalled)
@@ -122,8 +137,7 @@ public partial class AudioPlaybackService
             }
             if (observers.RestartIfInterrupted())
             {
-                recording.Restart();
-                AppLog.Add("iOS audio: restarting the interrupted recording from the beginning.");
+                interrupted = true;
             }
         }
     }
@@ -163,7 +177,7 @@ public partial class AudioPlaybackService
 
     private async Task<IosSegmentResult> PlayIosSegmentAsync(PreparedAudio prepared, AVPlayer player, IosPlayerObservers observers,
         IosRecordingState recording, double rate, int generation, long lease, MobileAudioMode mode, long activationStarted,
-        IosDuckingContinuation continuation, IosHandoffOutputs? handoffOutputs, CancellationToken token)
+        IosDuckingContinuation continuation, IosHandoffOutputs? handoffOutputs, CancellationToken token, MobilePausePosition bookmark)
     {
         var route = IosAudioEnvironment.RouteGeneration;
         var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -190,7 +204,10 @@ public partial class AudioPlaybackService
                 if (generation == IosAudioEnvironment.MediaGeneration)
                 {
                     if (playIssued)
+                    {
                         recording.Observe(player.CurrentTime.Seconds);
+                        bookmark.Observe(player.CurrentTime.Seconds);
+                    }
                     player.Pause();
                 }
             }
@@ -215,7 +232,7 @@ public partial class AudioPlaybackService
 
         void InspectNativePlayer()
         {
-            if (!playIssued || stopped || token.IsCancellationRequested ||
+            if (observers.UserPaused || !playIssued || stopped || token.IsCancellationRequested ||
                 observers.Finished.IsCompleted || observers.Failure.IsCompleted)
                 return;
 
@@ -229,6 +246,12 @@ public partial class AudioPlaybackService
                 IosAudioEnvironment.HandleUnreportedPause(lease);
         }
 
+        using var transport = observers.Pause.Observe(paused =>
+        {
+            if (!paused || stopped) return;
+            StopSegment();
+            suspended.TrySetResult();
+        });
         IosAudioEnvironment.PlaybackStateChanged += OnAudioStateChanged;
         IosAudioEnvironment.ReconcilePlayerState += InspectNativePlayer;
         try
@@ -239,7 +262,7 @@ public partial class AudioPlaybackService
                 stopReason = "completed";
                 return IosSegmentResult.Completed;
             }
-            if (IosAudioEnvironment.IsBlocked)
+            if (stopped || IosAudioEnvironment.IsBlocked)
             {
                 stopReason = "audio session blocked";
                 return IosSegmentResult.Suspended;
@@ -263,13 +286,18 @@ public partial class AudioPlaybackService
             timeObserver = player.AddPeriodicTimeObserver(CMTime.FromSeconds(0.25, 600), DispatchQueue.MainQueue, time =>
             {
                 if (!stopped && !token.IsCancellationRequested && generation == IosAudioEnvironment.MediaGeneration)
+                {
                     recording.Observe(time.Seconds);
+                    bookmark.Observe(time.Seconds);
+                }
             });
             var progress = new IosPlaybackProgress(player.CurrentTime.Seconds);
             var elapsed = Stopwatch.StartNew();
             playIssued = true;
             observers.Started();
+            observers.ValidateAccess(token);
             player.PlayImmediatelyAtRate((float)rate);
+            bookmark.Started();
             observers.NotifyStarted(token);
             AppLog.DebugWriteLine(() => $"iOS recording segment started (lease={lease}, mode={mode}).");
             await _systemMediaService.SetClipPlaybackStateAsync(true, true, "IosClipStarted");
@@ -288,6 +316,11 @@ public partial class AudioPlaybackService
                 if (terminal.IsCompleted)
                     break;
 
+                if (observers.UserPaused)
+                {
+                    StopSegment();
+                    return IosSegmentResult.Suspended;
+                }
                 var seconds = player.CurrentTime.Seconds;
                 recording.Observe(seconds);
                 if (handoff?.NeedsSample == true)
@@ -407,6 +440,9 @@ public partial class AudioPlaybackService
             return _attempt.WasInterrupted;
         }
 
+        internal PlaybackPause Pause => _completion.Pause;
+        internal bool UserPaused => Pause.IsPaused;
+        internal void ValidateAccess(CancellationToken token) => _completion.ValidateAccess(token);
         internal void NotifyStarted(CancellationToken token) => _completion.NotifyStarted(token);
 
         internal bool TryRetireStalledItem() => _attempt.Reject();

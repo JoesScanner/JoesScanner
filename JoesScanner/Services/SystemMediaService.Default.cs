@@ -1,9 +1,9 @@
-#if !ANDROID && !IOS && !MACCATALYST
+#if !ANDROID && !IOS && !MACCATALYST && !WINDOWS
 namespace JoesScanner.Services
 {
     public partial class SystemMediaService
     {
-        private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task>? onNext, Func<Task>? onPrevious)
+        private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task> onPause, Func<Task>? onNext, Func<Task>? onPrevious)
         {
         }
 

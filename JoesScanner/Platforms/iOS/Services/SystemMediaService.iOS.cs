@@ -17,7 +17,7 @@ public partial class SystemMediaService
     private long _iosMonitoringRunId;
     private MPMediaItemArtwork? _iosArtwork;
 
-    private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task>? onNext, Func<Task>? onPrevious)
+    private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task> onPause, Func<Task>? onNext, Func<Task>? onPrevious)
         => MainThread.BeginInvokeOnMainThread(() =>
         {
             var center = MPRemoteCommandCenter.Shared;
@@ -29,12 +29,15 @@ public partial class SystemMediaService
             _iosRemoteTargets.Clear();
 
             Register(center.PlayCommand, InvokePlayAsync);
-            Register(center.PauseCommand, InvokeStopAsync, stopsMonitoring: true);
+            Register(center.PauseCommand, onPause);
+            Register(center.TogglePlayPauseCommand, () => _playbackOwnership.OffersPause ? onPause() : onPlay());
             Register(center.StopCommand, InvokeStopAsync, stopsMonitoring: true);
             if (onNext != null)
                 Register(center.NextTrackCommand, InvokeNextAsync);
             if (onPrevious != null)
                 Register(center.PreviousTrackCommand, InvokePreviousAsync);
+            _playbackOwnership.TransportChanged -= RefreshIosTransport;
+            _playbackOwnership.TransportChanged += RefreshIosTransport;
             SetRemoteCommands(false);
         });
 
@@ -43,12 +46,14 @@ public partial class SystemMediaService
         var target = command.AddTarget(_ =>
         {
             var publication = _iosTransport.Capture();
-            if (publication == null || publication.RunId == 0)
+            if (publication == null || (publication.RunId == 0 && _playbackOwnership.Current.IsLive))
                 return MPRemoteCommandHandlerStatus.NoActionableNowPlayingItem;
 
+            var owner = _playbackOwnership.Current;
             MainThread.BeginInvokeOnMainThread(async () =>
             {
-                if (_iosTransport.CanDispatch(publication, _iosMonitoringRunId, stopsMonitoring))
+                if (_playbackOwnership.IsCurrent(owner) && (_iosTransport.CanDispatch(publication, _iosMonitoringRunId, stopsMonitoring) ||
+                    (!owner.IsLive && ReferenceEquals(publication, _iosTransport.Capture()))))
                     await handler();
             });
             return MPRemoteCommandHandlerStatus.Success;
@@ -85,7 +90,8 @@ public partial class SystemMediaService
     private partial Task PlatformSetClipPlaybackStateAsync(bool isPlaying, bool audioEnabled, string reason)
         => MainThread.InvokeOnMainThreadAsync(() =>
         {
-            if (!isPlaying || IosAudioEnvironment.ActiveMode != MobileAudioMode.Exclusive)
+            if (_settings.MobileAudio.Mode != MobileAudioMode.Exclusive ||
+                (!isPlaying && (!_iosPublished || !(_playbackOwnership.UserPaused || _playbackOwnership.OffersPause))) || (isPlaying && IosAudioEnvironment.ActiveMode != MobileAudioMode.Exclusive))
             {
                 ClearIosNowPlaying();
                 return;
@@ -103,18 +109,30 @@ public partial class SystemMediaService
                 Composer = _iosMetadata.Composer,
                 Genre = _iosMetadata.Genre,
                 Artwork = _iosArtwork,
-                PlaybackRate = 1,
+                PlaybackRate = isPlaying ? 1 : 0,
                 IsLiveStream = false
             };
             _iosPublished = true;
             _iosTransport.Publish(_iosMonitoringRunId);
-            SetRemoteCommands(_iosMonitoringWatch != null);
+            SetRemoteCommands(_iosMonitoringWatch != null || !_playbackOwnership.Current.IsLive);
         });
+
+    private void RefreshIosTransport()
+    {
+        if (_iosPublished)
+            SetRemoteCommands(_iosMonitoringWatch != null || !_playbackOwnership.Current.IsLive);
+    }
 
     private void SetRemoteCommands(bool enabled)
     {
         foreach (var (command, _) in _iosRemoteTargets)
             command.Enabled = enabled;
+        if (enabled)
+        {
+            var center = MPRemoteCommandCenter.Shared;
+            center.PlayCommand.Enabled = !_playbackOwnership.OffersPause;
+            center.PauseCommand.Enabled = _playbackOwnership.OffersPause;
+        }
     }
 
     private void ClearIosNowPlaying()

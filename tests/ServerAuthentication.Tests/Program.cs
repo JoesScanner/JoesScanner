@@ -145,6 +145,7 @@ var cases = new (string Name, Func<Task> Run)[]
     ("Playback cache isolates recorder, endpoint and account identities with no readable credentials or signed URLs", AudioCacheEntitlementTests.IdentityAsync),
     ("Protected cache reauthorizes playback and respects expiration, offline grace, tier and Local Only", AudioCacheEntitlementTests.AuthorizationAsync),
     ("Subsequent verification after 429, 503, timeout, and connection failure preserves saved credentials", WordPressOwnershipTests.SubscriptionFailuresAndRestart),
+    ("Desktop native resume rechecks ownership and cached authorization before Play", WordPressOwnershipTests.DesktopResumeAuthorization),
     ("Live, History, and cache share verified grace at 23:59 and deny after 24 hours", WordPressOwnershipTests.GraceAcrossHostedFeatures),
     ("401, 403 and confirmed revocation erase grace, and first-time access stays denied", WordPressOwnershipTests.AuthoritativeDenialsEndGrace),
     ("Verified subscription and credential expiration independently shorten grace", WordPressOwnershipTests.EarliestVerifiedDeadline),

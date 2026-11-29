@@ -23,6 +23,7 @@ namespace JoesScanner.ViewModels
         private readonly LiveAudioPreloader _automaticPreloads = new();
         private PlaybackCompletion? _nativeLiveCompletion;
         private PlaybackCompletion? _activeLiveAttempt;
+        internal bool IsAutomaticActiveCard { get; private set; }
         internal CallItem? ActiveLiveCard { get; private set; }
 
         private void PublishActiveLiveCard(CallItem item, PlaybackCompletion completion)
@@ -103,6 +104,7 @@ namespace JoesScanner.ViewModels
         {
             if (_playbackOwnership.Live == null)
             {
+                RetainManualPin(null, null);
                 ResetInterruptionRecovery();
                 InvalidateLivePlayback();
                 ResetAutomaticAudioSource();
@@ -324,7 +326,18 @@ namespace JoesScanner.ViewModels
         private bool IsFilteredForPlayback(CallItem item, bool allowFilteredPlayback = false) =>
             !allowFilteredPlayback && _filterService.ShouldMute(item);
 
-        private async Task OnCallTappedAsync(CallItem? item)
+        private LivePlaybackRequests.Request? _retainedPinRequest;
+        internal CallItem? RetainedManualCard { get; private set; }
+
+        private void RetainManualPin(CallItem? item, LivePlaybackRequests.Request? request)
+        {
+            _retainedPinRequest = request;
+            if (ReferenceEquals(RetainedManualCard, item)) return;
+            RetainedManualCard = item;
+            OnPropertyChanged(nameof(RetainedManualCard));
+        }
+
+        private async Task OnCallTappedAsync(CallItem? item, PlaybackCompletion? pinnedAttempt = null)
         {
             if (item == null || _monitoring.Current is { IsActive: false } ||
                 _playbackOwnership.Live is not { } live)
@@ -351,15 +364,20 @@ namespace JoesScanner.ViewModels
                 if (!preparation.CanContinue || !_playbackOwnership.IsCurrent(live) || _monitoring.Current != run ||
                     favoriteFilter != null && !favoriteFilter(item))
                     return;
+                if (pinnedAttempt != null &&
+                    (!ReferenceEquals(_activeLiveAttempt, pinnedAttempt) || !IsSelectableActivePin(item))) return;
                 prepared.Owner?.Validate();
                 RequireLiveRecordingEntitlement(item);
 
                 // A failed or superseded preparation never cancels the current clip
                 // or changes its traversal. The prepared recording can now take over.
+                if (pinnedAttempt != null) RetainManualPin(item, preparation);
                 preparation.Dispose();
                 using var request = BeginManualPlayback(live);
                 if (!request.CanContinue)
                     return;
+                _livePause.Set(false);
+                NotifyPlaybackResumeState();
                 _manualPlaybackTarget = item;
                 var traversal = AudioEnabled && _monitoring.CanRecover(run)
                     ? new ManualLiveTraversal(run!.Id, server, favoriteFilter != null, visibleReplays) : null;
@@ -415,6 +433,7 @@ namespace JoesScanner.ViewModels
             catch (Exception ex) { ReportPlaybackFailure(ex, preparation); }
             finally
             {
+                if (ReferenceEquals(_retainedPinRequest, preparation)) RetainManualPin(null, null);
                 prepared?.Dispose();
                 if (preparation.IsCurrent)
                 {
@@ -490,6 +509,8 @@ namespace JoesScanner.ViewModels
 #endif
             var failedRecording = _retryPlaybackCall;
             using var request = BeginManualPlayback(live);
+            _livePause.Set(false);
+            NotifyPlaybackResumeState();
             var token = request.Token;
             var resumeOnExit = false;
             try
@@ -640,6 +661,16 @@ namespace JoesScanner.ViewModels
             if (_playbackOwnership.Live == null || direction is not (1 or -1))
                 return Task.CompletedTask;
 
+            var adjacent = AdjacentLiveCards();
+            if ((direction == 1 ? adjacent.Previous : adjacent.Next) is { } card)
+                return OnCallTappedAsync(card);
+
+            LastQueueEvent = direction == 1 ? "No previous call available" : "No next call available";
+            return Task.CompletedTask;
+        }
+
+        private (CallItem? Previous, CallItem? Next) AdjacentLiveCards()
+        {
             var visible = Calls.Where(call => (_visibleLiveServer == null || call.ServerId == _visibleLiveServer) &&
                 (_visibleFavoriteFilter?.Invoke(call) ?? true)).ToArray();
             var anchor = _manualPlaybackTarget ?? _currentPlayingCall ?? _lastTransportCall;
@@ -647,12 +678,9 @@ namespace JoesScanner.ViewModels
                 call.LiveArrivalSequence.HasValue && call.LiveArrivalSequence == anchor?.LiveArrivalSequence);
             // The first card is the navigation anchor when the current recording
             // belongs to a different view or has aged out of the display.
-            var target = Math.Max(index, 0) + direction;
-            if (target >= 0 && target < visible.Length)
-                return OnCallTappedAsync(visible[target]);
-
-            LastQueueEvent = direction == 1 ? "No previous call available" : "No next call available";
-            return Task.CompletedTask;
+            index = Math.Max(index, 0);
+            return (index + 1 < visible.Length ? visible[index + 1] : null,
+                index > 0 ? visible[index - 1] : null);
         }
 
         private async Task<double> GetEffectivePlaybackRateAsync(CallItem item, CancellationToken token)
@@ -728,6 +756,7 @@ namespace JoesScanner.ViewModels
 
                     _nativeLiveRequest = request;
                     _nativeLiveCompletion = completion;
+                    NotifyPlaybackResumeState();
                     try
                     {
                         enteringNative?.Invoke();
@@ -737,6 +766,7 @@ namespace JoesScanner.ViewModels
                             if (!ReferenceEquals(_nativeLiveCompletion, completion) || !request.CanContinue ||
                                 !_playbackOwnership.IsCurrent(live) || token.IsCancellationRequested || owner?.Token.IsCancellationRequested == true || completion.IsFinished)
                                 return;
+                            IsAutomaticActiveCard = !request.IsManual && _manualLiveTraversal == null;
                             PublishActiveLiveCard(item, completion);
                             if (forecastFrom is { } choice && sourceRevision == _automaticAudioRevision &&
                                 preloadRevision == _automaticPreloads.Revision)
@@ -755,6 +785,7 @@ namespace JoesScanner.ViewModels
                         _automaticPreloads.Retire();
                         _nativeLiveCompletion = null;
                         _nativeLiveRequest = null;
+                        NotifyPlaybackResumeState();
                         if (!completion.IsFinished)
                             RetirePresentation();
 #if IOS

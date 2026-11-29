@@ -86,14 +86,12 @@ public partial class SystemMediaService
             {
                 AppLog.DebugWriteLine(() => $"Could not stop the Android audio service ({ex.GetType().Name}).");
             }
-            if (previousOwner > 0)
-                AndroidMediaCenter.EndMonitoringRun(context, previousOwner);
+            AndroidMediaCenter.EndMonitoringRun(context, previousOwner);
         }
         if (nextOwner == 0)
             return;
         AndroidForeground.Begin(nextOwner);
-        if (nextOwner > 0)
-            AndroidMediaCenter.BeginMonitoringRun(context, nextOwner);
+        AndroidMediaCenter.BeginMonitoringRun(context, nextOwner);
         PrepareAndroidPlaybackService();
     }
 
@@ -115,8 +113,18 @@ public partial class SystemMediaService
         }
     }
 
-    private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task>? onNext, Func<Task>? onPrevious) =>
-        AndroidMediaCenter.SetHandlers(onPlay, onStop, onNext, onPrevious);
+    private partial void PlatformSetHandlers(Func<Task> onPlay, Func<Task> onStop, Func<Task> onPause, Func<Task>? onNext, Func<Task>? onPrevious)
+    {
+        AndroidMediaCenter.SetHandlers(onPlay, onStop, onPause, onNext, onPrevious);
+        _playbackOwnership.TransportChanged -= RefreshAndroidTransport;
+        _playbackOwnership.TransportChanged += RefreshAndroidTransport;
+    }
+
+    private void RefreshAndroidTransport()
+    {
+        if (_monitoringRouteWatch != null || _clipPlaying || AndroidForeground.IsCurrent(_androidStandaloneRunId))
+            AndroidMediaCenter.SetPlaybackState(Platform.AppContext, _playbackOwnership.OffersPause);
+    }
 
     private partial Task PlatformStartSessionAsync(bool audioEnabled, long monitoringRunId)
     {
@@ -176,7 +184,8 @@ public partial class SystemMediaService
     {
         // An old clip can finish while the replacement run's foreground service
         // is already being promoted. Keep that run's notification intact.
-        if (_androidSessionRunId != AndroidForeground.RunId)
+        var activeRun = AndroidForeground.RunId;
+        if (activeRun == 0 || (activeRun > 0 ? _androidSessionRunId : _androidStandaloneRunId) != activeRun)
             return Task.CompletedTask;
 
         var context = Platform.AppContext;
@@ -188,6 +197,8 @@ public partial class SystemMediaService
         }
         else if (_monitoringRouteWatch != null)
             UpdateIdleNotification();
+        else if (activeRun < 0)
+            AndroidMediaCenter.SetPlaybackState(context, _playbackOwnership.OffersPause);
         else
             AndroidMediaCenter.Clear(context);
         return Task.CompletedTask;
@@ -209,7 +220,7 @@ public partial class SystemMediaService
     private void UpdateIdleNotification()
     {
         var context = Platform.AppContext;
-        AndroidMediaCenter.SetPlaybackState(context, false);
+        AndroidMediaCenter.SetPlaybackState(context, _playbackOwnership.OffersPause);
         AndroidMediaCenter.UpdateNowPlaying(context, "Joe's Scanner",
             !_monitoringAudioEnabled ? "Audio off. Monitoring." :
             AndroidAudioEnvironment.RequiresPlay ? "Playback paused. Select Play to resume." :

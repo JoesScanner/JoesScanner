@@ -50,7 +50,6 @@ namespace JoesScanner.ViewModels
         private bool _what3WordsLinksEnabled = true;
 
         // 0 = 1x, 1 = 1.25x, 2 = 1.5x, 3 = 1.75x, 4 = 2x
-        private double _historyPlaybackSpeedStep;
 
         // Service auth used on app.joesscanner.com, consistent with CallStreamService.
 
@@ -122,8 +121,7 @@ namespace JoesScanner.ViewModels
             _audioHttpClient = ServerAuthenticationHandler.CreateClient(_settingsService);
             _audioHttpClient.Timeout = Timeout.InfiniteTimeSpan;
 
-            var savedSpeed = AppStateStore.GetDouble("history_playback_speed_step", 0.0);
-            HistoryPlaybackSpeedStep = savedSpeed;
+            LoadHistoryAudioOptions();
 
             SearchCommand = new Command(async () => await SafeRunAsync(SearchAsync, "History.Search"), () => CanSearch);
             LoadMoreOlderCommand = new Command(async () => await SafeRunAsync(LoadMoreOlderAsync, "History.LoadMoreOlder"), () => CanLoadMoreOlder);
@@ -139,8 +137,6 @@ namespace JoesScanner.ViewModels
             NextCommand = new Command(async () => await SafeRunAsync(SkipNextAsync, "History.Next"), () => CanGoHistoryNext);
             PreviousCommand = new Command(async () => await SafeRunAsync(SkipPreviousAsync, "History.Previous"), () => CanGoHistoryPrevious);
 
-            PlaybackSpeedDownCommand = new Command(DecreasePlaybackSpeedStep, () => !IsLoading && (Calls.Count > 0 || _isQueuePlaybackRunning));
-            PlaybackSpeedUpCommand = new Command(IncreasePlaybackSpeedStep, () => !IsLoading && (Calls.Count > 0 || _isQueuePlaybackRunning));
 
             OpenTimePickerCommand = new Command(() => IsTimePickerOpen = true, () => !IsLoading);
             CancelTimePickerCommand = new Command(() => IsTimePickerOpen = false, () => !IsLoading);
@@ -204,8 +200,6 @@ namespace JoesScanner.ViewModels
         public Command NextCommand { get; }
         public Command PreviousCommand { get; }
 
-        public Command PlaybackSpeedDownCommand { get; }
-        public Command PlaybackSpeedUpCommand { get; }
 
         public Command OpenTimePickerCommand { get; }
         public Command CancelTimePickerCommand { get; }
@@ -466,38 +460,11 @@ namespace JoesScanner.ViewModels
 
         public CallItem? ActiveCall => _activeCall;
 
-        public double HistoryPlaybackSpeedStep
-        {
-            get => _historyPlaybackSpeedStep;
-            set
-            {
-                var clamped = value;
-                if (clamped < 0) clamped = 0;
-                if (clamped > 4) clamped = 4;
-                clamped = Math.Round(clamped);
-
-                if (Math.Abs(_historyPlaybackSpeedStep - clamped) < 0.001)
-                    return;
-
-                _historyPlaybackSpeedStep = clamped;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(HistoryPlaybackSpeedLabel));
-                AppStateStore.SetDouble("history_playback_speed_step", _historyPlaybackSpeedStep);
-            }
-        }
-
-        public string HistoryPlaybackSpeedLabel =>
-            _historyPlaybackSpeedStep switch
-            {
-                1 => "1.25x",
-                2 => "1.5x",
-                3 => "1.75x",
-                4 => "2x",
-                _ => "1x"
-            };
-
         private void RefreshCommandStates()
         {
+#if WINDOWS
+            _playbackOwnership.RefreshTransport();
+#endif
             try
             {
                 SearchCommand.ChangeCanExecute();
@@ -506,8 +473,6 @@ namespace JoesScanner.ViewModels
                 StopCommand.ChangeCanExecute();
                 NextCommand.ChangeCanExecute();
                 PreviousCommand.ChangeCanExecute();
-                PlaybackSpeedDownCommand.ChangeCanExecute();
-                PlaybackSpeedUpCommand.ChangeCanExecute();
                 OpenTimePickerCommand.ChangeCanExecute();
                 CancelTimePickerCommand.ChangeCanExecute();
                 ConfirmTimePickerCommand.ChangeCanExecute();
@@ -543,23 +508,6 @@ namespace JoesScanner.ViewModels
         }
 
         private Task PlayFromCallAsync(CallItem call) => SelectHistoryRecordingAsync(HistoryNavigation.Recording, call);
-
-        private Task PlayAsync()
-        {
-#if ANDROID || IOS
-            if (CanResumeMobilePlayback)
-            {
-#if ANDROID
-                SystemMediaService.PrepareAndroidPlaybackService();
-                JoesScanner.Platforms.Android.Services.AndroidAudioEnvironment.RequestPlay();
-#else
-                JoesScanner.Platforms.iOS.Services.IosAudioEnvironment.RequestPlay();
-#endif
-                return Task.CompletedTask;
-            }
-#endif
-            return SelectHistoryRecordingAsync(HistoryNavigation.Play);
-        }
 
         private Task SkipNextAsync() => SelectHistoryRecordingAsync(HistoryNavigation.Next);
 
@@ -619,9 +567,10 @@ namespace JoesScanner.ViewModels
         }
 
         private async Task RunAuthorizedHistoryAudioAsync(HistorySearchSnapshot snapshot, CallItem item,
-            CancellationToken token, Func<CancellationToken, Task> play)
+            CancellationToken token, PlaybackCompletion completion, Func<CancellationToken, Task> play)
         {
             using var authorization = ProtectHistoryRecording(snapshot, item, token);
+            if (authorization != null) completion.ValidateGrant = authorization.Validate;
             try
             {
                 await play(authorization?.Token ?? token).ConfigureAwait(false);
@@ -711,18 +660,6 @@ namespace JoesScanner.ViewModels
                 RequireHistoryRecordingAccess(snapshot, item);
                 RecordingPlaybackAccess.RequireRecorderNetwork(_settingsService, recorder.Endpoint);
             }
-        }
-
-        private void DecreasePlaybackSpeedStep()
-        {
-            if (HistoryPlaybackSpeedStep > 0)
-                HistoryPlaybackSpeedStep -= 1;
-        }
-
-        private void IncreasePlaybackSpeedStep()
-        {
-            if (HistoryPlaybackSpeedStep < 4)
-                HistoryPlaybackSpeedStep += 1;
         }
 
         private void ScrollToIndex(int index, ScrollToPosition position)

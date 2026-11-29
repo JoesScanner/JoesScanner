@@ -80,7 +80,7 @@ public partial class MainViewModel
 
                 var result = await _durableQueue.TryAdvanceVerifiedLagAsync(scope, LocalRecoveryFloor(scope), _automaticAudioFilter,
                     observation.Evidence!, options, commit => IsCurrentLiveScope(scope) &&
-                        commitConnection(() => recovery.CommitLagIfCurrent(observation.Gap, commit)), lifetime.Token);
+                        commitConnection(() => !_livePause.IsPaused && recovery.CommitLagIfCurrent(observation.Gap, commit)), lifetime.Token);
                 if (result.Lag is not { } lag)
                 {
                     LogPlaybackLag(scope, "indeterminate");

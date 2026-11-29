@@ -294,7 +294,11 @@ namespace JoesScanner.ViewModels
         internal DelayedSelection HoldNextSelection() => _nextSelection = new();
 
         internal Task StartQueueForTestAsync() => EnsureQueuePlaybackAsync(_playbackOwnership.Live!);
+        private Task ApplyAudioMenuSelectionAsync(double? speed) => SetAudioForTestAsync(speed.HasValue);
         internal Task PressPlayStopForTestAsync() => ToggleConnectionAsync();
+        internal MediaTransportState? TransportForTest => LiveTransport();
+        internal Task PressSystemPauseForTestAsync() => PauseLiveAsync();
+        internal Task PressSystemStopForTestAsync() => SystemStopAsync();
         internal Task PressSystemPlayForTestAsync() => SystemPlayAsync();
         internal void TrackInterruptionsForTest(TimeProvider clock) => StartInterruptionTracking(clock);
         internal Task SignalInterruptionForTestAsync(LiveInterruptionSource source, bool blocked, bool requiresPlay = false,
@@ -674,7 +678,7 @@ namespace JoesScanner.ViewModels
         }
 
         private Task RunAuthorizedHistoryAudioAsync(HistorySearchSnapshot snapshot, CallItem call,
-            CancellationToken token, Func<CancellationToken, Task> play)
+            CancellationToken token, PlaybackCompletion completion, Func<CancellationToken, Task> play)
         {
             RequireHistoryRecordingAccess(snapshot, call);
             return play(token);

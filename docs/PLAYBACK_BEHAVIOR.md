@@ -30,7 +30,7 @@ This document and the playback integration tests define JoesScanner's playback c
 - Combined, Favorites and each recorder panel retain their own reading position and **New Calls** count. Count first admissions while reading if the card is still in that projection. Metadata updates and Favorite edits can change displayed content without creating new admissions.
 - **New Calls** scrolls just its own list to the newest card and clears its count, as does deliberately scrolling back to the edge. Monitoring, audio playback and the durable queue continue at their current positions.
 - **Waiting** and the backlog warning reflect eligible automatic audio. **Jump to Live** still applies the audio and queue boundary described above. Stop retires deferred scroll work while retaining displayed cards, and a fresh listening session resets the reading positions and counts.
-- The compact Live pin identifies the canonical recording after native playback starts. Combined shows the active clip, a recorder panel shows its own clip, and Favorites shows active clips that match its recorder-scoped membership. The pin can show an off-window recording in its fixed slot. The list keeps its order, viewport and New Calls count as the pin appears or clears.
+- After native playback starts, the automatic recording occupies the first card in its applicable Combined, recorder and Favorites projections. New admissions follow it until completion. Manual playback uses chronological card positions. The durable queue and each reader’s anchor are independent of this presentation.
 - A meaningful Live transcript revised after its initial text receives a 650 ms blue tint in the transcript area. Reduced motion uses a steady tint for the same interval. An equivalent or stale observation gives no feedback. Recycling a card, switching views or leaving Live retires pending feedback.
 
 Run the native smoke test in an interactive Windows session with `dotnet run --project tests/WindowsLiveReading.Smoke -c Debug`. The unpackaged fixture uses synthetic cards and measures the real CollectionView anchor through arrivals, pin changes and transcript corrections.
@@ -39,6 +39,10 @@ Run the native smoke test in an interactive Windows session with `dotnet run --p
 
 - A clean launch and explicit Stop followed by Play start fresh. A fresh listening session excludes prior playback backlog, retains recording identities and History access, and leaves unfinished HTTP reconciliation available.
 - Audio Off continues monitoring and receiving call information. Turning audio on reserves a Live edge so older and muted-period arrivals do not autoplay. New arrivals after the reserved edge remain eligible.
+- An explicit History pause retires older selection preparations. A slow replacement cannot start over the paused recording.
+- On Windows, system commands follow the current playback owner. Monitoring accepts Pause between recordings. A disconnected manual replay accepts Pause, Play and Stop for that recording.
+- Mobile players retain an intentional pause position across native interruption and recreation. Resuming checks the recording authorization and restores the position before audio starts.
+- Pause retains the monitoring run, admission and the native recording position. Play resumes that position, including a pause requested between calls. History owns an independent pause and audio-speed selection. Jump to Live explicitly releases the Live pause at the requested boundary.
 - Explicit Stop retires the monitoring run and its playback, transport, and recovery requests. Delayed callbacks from that run cannot start playback or monitoring.
 
 ## E. AutoPlay
@@ -47,12 +51,15 @@ Run the native smoke test in an interactive Windows session with `dotnet run --p
 - A user-driven listening run, manual Live selection, or an address alert can drive playback for the current run without changing AutoPlay. Address alerts use the same forward traversal as a card tap.
 - A newly arrived call alone starts playback only when AutoPlay or the current run's playback intent authorizes it.
 
+Live controls are Previous, Play/Pause, Stop, Next, Jump to Live and Audio Options. Play while stopped opens a fresh monitoring session. Pause between calls keeps new admissions pending. Stop retires the run. Audio Off keeps the established muted-period Live-edge behavior.
+
 ## F. History
 
 - History displays results newest-first. A committed selection captures the selected card and the currently loaded newer cards. Playback visits that fixed sequence oldest to newest, skips unavailable audio, and stops naturally at its newest recording.
 - When playback starts from one of the oldest 25 loaded results and the search has more results, prefetch one page of up to 100 older recordings. Audio preparation and playback proceed independently of that request. Prefetched cards join the displayed list with its existing scroll anchor and become available for explicit selection. They never enter the active playback sequence, even if their timestamps place them between already loaded cards.
 - Load More, Previous at the older boundary, and prefetch share the same pending request and search snapshot. A temporary failure leaves the page available for explicit retry. Archive changes require a new search. While Load More is pending, the History toolbar offers Stop, including when playback is idle. Stop cancels the page request and retains the loaded cards and scroll position. Load More can retry the same page. Interrupted mobile playback still offers its resume control. A replacement search or exit from History retires its pending requests.
 - History owns the audio player while active. Live resumes according to its existing listening intent after History releases ownership. History keeps its own controls and layout.
+- History shares the Live toolbar artwork and Audio Options menu. Its Stop cancels playback and pending pagination. Off retains the last selected History speed and leaves Live monitoring active. Previous, Next and direct selection continue to use chronological History results.
 - Verify recording entitlement before playback, including replays and protected recovery results.
 
 ## G. Audio and filters

@@ -11,6 +11,8 @@ internal static partial class HistoryPlaybackDispatcherTests
 
     internal static async Task RunAsync()
     {
+        await IndependentAudioOptionsAsync();
+        await PauseSupersedesPreparationAsync();
         await ContendedPlaybackAndOlderResultsAsync();
         await StopWithPendingNotificationsAsync();
         await NavigateDuringPlaybackStartupAsync();
@@ -23,6 +25,68 @@ internal static partial class HistoryPlaybackDispatcherTests
         await LatestPreparationWinsAsync();
         await OlderPageFailuresPreservePlaybackAsync();
         await ScopeChangesRetirePendingWorkAsync();
+    }
+
+    private static async Task PauseSupersedesPreparationAsync()
+    {
+        using var dispatcher = new HistoryTestDispatcher();
+        var player = new HandoffAudio();
+        var starts = HoldNativePlayback(player);
+        var owner = new PlaybackOwnership();
+        var history = new HistoryViewModel(owner, player);
+        await OpenAsync(dispatcher, history);
+        var a = history.MakeCallForTest("A", -1);
+        var b = history.MakeCallForTest("B", -2);
+        var began = LiveHistoryHandoffTests.Signal();
+        var deliver = new TaskCompletionSource<PlaybackAudioLease>(TaskCreationOptions.RunContinuationsAsynchronously);
+        history.PrepareForTest = (call, token) => {
+            if (call != b) return Task.FromResult(new PlaybackAudioLease(call.BackendId));
+            began.SetResult(); return deliver.Task;
+        };
+        await dispatcher.DispatchAsync(() => history.SearchForTestAsync([a,b], false)).Unwrap();
+        var first = history.SelectForTestAsync(a);
+        await ExpectStartAsync(starts,"A");
+        var next = history.SelectForTestAsync(b);
+        await began.Task.WaitAsync(Timeout);
+        await dispatcher.DispatchAsync(() => owner.Current.Control!(MediaCommand.Pause)).Unwrap();
+        deliver.SetResult(new("B"));
+        await next.WaitAsync(Timeout);
+        LiveHistoryHandoffTests.Check(owner.UserPaused && history.ActiveCallForTest == a &&
+            player.Started.SequenceEqual(["A"]) && player.Completed.IsEmpty, "Late preparation replaced paused A.");
+        await dispatcher.DispatchAsync(() => owner.Current.Control!(MediaCommand.Play)).Unwrap();
+        LiveHistoryHandoffTests.Check(!owner.UserPaused && player.Started.SequenceEqual(["A"]), "Resume replaced A.");
+        Console.WriteLine("PASS Later History pause retains A across late preparation of B");
+        await history.StopForTestAsync();
+        await Task.WhenAll(first,next).WaitAsync(Timeout);
+    }
+
+    private static async Task IndependentAudioOptionsAsync()
+    {
+        var prior = AppPaths.DatabaseDirectory;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            AppPaths.DatabaseDirectory = dir.FullName;
+            var history = new HistoryViewModel(new PlaybackOwnership(), new HandoffAudio());
+            AppStateStore.SetDouble("playback_speed_step", 1);
+            await history.ApplyHistoryAudioAsync(3);
+            await history.ApplyHistoryAudioAsync(null);
+            history.LoadHistoryAudioOptions();
+            LiveHistoryHandoffTests.Check(history.HistoryAudioSelection == null &&
+                AppStateStore.GetDouble("history_playback_speed_step", 0) == 3 &&
+                AppStateStore.GetDouble("playback_speed_step", 0) == 1, "History Off must retain both independent speeds.");
+            await history.ApplyHistoryAudioAsync(3);
+            AppStateStore.SetDouble("playback_speed_step", 4);
+            history.LoadHistoryAudioOptions();
+            LiveHistoryHandoffTests.Check(history.HistoryAudioSelection == 3, "Live speed must not change History speed.");
+        }
+        finally
+        {
+            AppPaths.DatabaseDirectory = prior;
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            dir.Delete(true);
+        }
+        Console.WriteLine("PASS Independent Live and History speeds and persistent History Audio Off");
     }
 
     private static async Task StandalonePagingToolbarAsync()
@@ -149,6 +213,13 @@ internal static partial class HistoryPlaybackDispatcherTests
         });
         finishLive.SetResult();
         await firstClipStarted.Task.WaitAsync(Timeout);
+        await dispatcher.DispatchAsync(() => ownership.Current.Control!(MediaCommand.Pause)).Unwrap();
+        LiveHistoryHandoffTests.Check(history.HistoryPlayDescription == "Play" && history.IsStopEnabled &&
+            player.Completed.IsEmpty && player.Started.Count == 1, "Remote Pause must retain the History attempt.");
+        await dispatcher.DispatchAsync(() => ownership.Current.Control!(MediaCommand.Play)).Unwrap();
+        LiveHistoryHandoffTests.Check(history.HistoryPlayDescription == "Pause" && player.Started.Count == 1,
+            "Remote Play must resume the existing History attempt.");
+
         await dispatcher.DispatchAsync(() =>
         {
             history.CallsForTest.Add(older);

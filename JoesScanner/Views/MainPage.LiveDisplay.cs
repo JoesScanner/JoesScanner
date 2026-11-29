@@ -15,7 +15,7 @@ public partial class MainPage
     private LiveCallDisplay _liveDisplay = null!;
     private LiveReadingViewport _combinedViewport = null!;
     private LiveReadingViewport _favoritesViewport = null!;
-    private CallItem? _observedPin;
+
     private readonly HashSet<LiveTranscriptLabel> _transcriptLabels = [];
 #if WINDOWS
     private View _favoritesEmpty = null!;
@@ -36,6 +36,7 @@ public partial class MainPage
         _favoritesLive = AppStateStore.GetBool(FavoritesLiveKey, false);
         _liveDisplay = new LiveCallDisplay(_viewModel.Calls, AppStateStore.GetBool(SeparateLiveKey, false), _viewModel.Favorites.IsSaved);
         FavoritesCallsView.ItemTemplate = CallsView.ItemTemplate;
+        CallsView.ReadingSource = _liveDisplay.CombinedCards;
         FavoritesCallsView.ReadingSource = _liveDisplay.Favorites;
 #if WINDOWS
         // The WinUI ItemsView hosts the MAUI card factory. Keep the MAUI empty
@@ -91,7 +92,7 @@ public partial class MainPage
 
     private void OnLiveViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.ActiveLiveCard))
+        if (e.PropertyName is nameof(MainViewModel.ActiveLiveCard) or nameof(MainViewModel.RetainedManualCard))
         {
             RefreshPlaybackPins();
             return;
@@ -109,27 +110,8 @@ public partial class MainPage
 
     private void RefreshPlaybackPins()
     {
-        var active = _handlersAttached ? _viewModel.ActiveLiveCard : null;
-        if (!ReferenceEquals(_observedPin, active))
-        {
-            if (_observedPin != null)
-                _observedPin.PropertyChanged -= OnPinnedCardChanged;
-            _observedPin = active;
-            if (active != null)
-                active.PropertyChanged += OnPinnedCardChanged;
-        }
-        var unified = UnifiedLiveHost.IsVisible ? _liveDisplay.PinFor(active, favoritesOnly: _favoritesLive) : null;
-        var recorderName = unified?.ServerId is { } recorderId
-            ? _viewModel.ScannerConnections.FirstOrDefault(row => row.Id == recorderId)?.Name : null;
-        UnifiedPlaybackPin.Present(unified, recorderName);
-        foreach (var (id, panel) in _serverPanels)
-            panel.Pin.Present(_shownPanels.Contains(id) ? _liveDisplay.PinFor(active, recorder: id) : null);
-    }
-
-    private void OnPinnedCardChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (ReferenceEquals(sender, _observedPin) && e.PropertyName == nameof(CallItem.CardMetadata))
-            RefreshPlaybackPins();
+        _liveDisplay.PinAutomatic(_handlersAttached && _viewModel.IsAutomaticActiveCard ? _viewModel.ActiveLiveCard : null,
+            _handlersAttached ? _viewModel.RetainedManualCard : null);
     }
 
     private void OnLiveTranscriptLoaded(object? sender, EventArgs e)
@@ -265,7 +247,7 @@ public partial class MainPage
             if (_serverPanels.Remove(id, out var panel))
             {
                 panel.Viewport.Show(false);
-                panel.Pin.Present(null);
+
                 ServerPanels.Children.Remove(panel.Root);
             }
             _liveDisplay.ForgetServer(id);
@@ -456,9 +438,9 @@ public partial class MainPage
             RowDefinitions = [new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto),
                 new RowDefinition(GridLength.Star)]
         };
-        var pin = new LivePlaybackPinView();
+
         root.Add(header);
-        root.Add(pin, 0, 1);
+
         root.Add(calls, 0, 2);
 #if ANDROID || IOS
         foreach (var direction in new[] { SwipeDirection.Left, SwipeDirection.Right })
@@ -469,7 +451,7 @@ public partial class MainPage
         }
 #endif
 
-        panel = new LivePanel(root, new(calls, header.NewCalls, _liveDisplay.ReaderForServer(id)), pin);
+        panel = new LivePanel(root, new(calls, header.NewCalls, _liveDisplay.ReaderForServer(id)));
         _serverPanels.Add(id, panel);
         return panel;
     }
@@ -494,5 +476,5 @@ public partial class MainPage
         _combinedViewport.Reveal(call);
     }
 
-    private sealed record LivePanel(Grid Root, LiveReadingViewport Viewport, LivePlaybackPinView Pin);
+    private sealed record LivePanel(Grid Root, LiveReadingViewport Viewport);
 }

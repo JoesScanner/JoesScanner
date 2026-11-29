@@ -51,8 +51,73 @@ namespace JoesScanner.ViewModels
             return Task.CompletedTask;
         }
 
-        private void TakeHistoryPlaybackOwnership() =>
+        private void TakeHistoryPlaybackOwnership()
+        {
             _historyOwnership ??= _playbackOwnership.EnterHistory();
+            _historyOwnership.Control = HandleHistoryCommand;
+            _historyOwnership.Transport = HistoryTransport;
+            _historyOwnership.UserPaused = () => _isQueuePlaybackRunning && _historyPause.IsPaused;
+            _historyOwnership.OffersPause = () => _isQueuePlaybackRunning && !_historyPause.IsPaused && !CanResumeMobilePlayback;
+            _playbackOwnership.RefreshTransport();
+        }
+
+        private MediaTransportState? HistoryTransport()
+        {
+            var owner = (object?)_historySelectionRequests.Current ?? _historyPlaybackRequests.Current ?? (object?)_historyOwnership;
+            if (owner == null || (!IsStopEnabled && !IsPlayEnabled)) return null;
+            var pause = _isQueuePlaybackRunning && !_historyPause.IsPaused && !CanResumeMobilePlayback;
+            return new(owner, IsPlayEnabled && !pause, pause, IsStopEnabled, CanGoHistoryPrevious, CanGoHistoryNext);
+        }
+
+        private Task HandleHistoryCommand(MediaCommand command)
+        {
+            if (command == MediaCommand.Stop) return StopAsync();
+            if (command == MediaCommand.Play)
+                return IsPlayEnabled && (!_isQueuePlaybackRunning || _historyPause.IsPaused || CanResumeMobilePlayback)
+                    ? PlayAsync() : Task.CompletedTask;
+            if (command == MediaCommand.Pause && _isQueuePlaybackRunning)
+            {
+                PauseHistory();
+            }
+            if (command == MediaCommand.Next && CanGoHistoryNext) return SelectHistoryRecordingAsync(HistoryNavigation.Next);
+            if (command == MediaCommand.Previous && CanGoHistoryPrevious) return SelectHistoryRecordingAsync(HistoryNavigation.Previous);
+            return Task.CompletedTask;
+        }
+
+        private void PauseHistory()
+        {
+            _historySelectionRequests.RetireCurrent();
+            _historyPause.Set(true);
+            NotifyHistoryToolbarState();
+        }
+
+        private Task PlayAsync()
+        {
+            if (_isQueuePlaybackRunning)
+            {
+                if (!_historyPause.IsPaused && !CanResumeMobilePlayback)
+                {
+                    PauseHistory();
+                    return Task.CompletedTask;
+                }
+                _historyPause.Set(false);
+                NotifyHistoryToolbarState();
+                if (!CanResumeMobilePlayback) return Task.CompletedTask;
+            }
+#if ANDROID || IOS
+            if (CanResumeMobilePlayback)
+            {
+#if ANDROID
+                SystemMediaService.PrepareAndroidPlaybackService();
+                JoesScanner.Platforms.Android.Services.AndroidAudioEnvironment.RequestPlay();
+#else
+                JoesScanner.Platforms.iOS.Services.IosAudioEnvironment.RequestPlay();
+#endif
+                return Task.CompletedTask;
+            }
+#endif
+            return SelectHistoryRecordingAsync(HistoryNavigation.Play);
+        }
 
         private bool OwnsHistoryPage(PlaybackOwnership.Lease? lease) =>
             lease != null && ReferenceEquals(_historyOwnership, lease) && _playbackOwnership.IsCurrent(lease);
@@ -104,6 +169,35 @@ namespace JoesScanner.ViewModels
             });
         }
 
+        private bool _historyAudioEnabled = true;
+        private int _historyPlaybackSpeedStep;
+        public double? HistoryAudioSelection => _historyAudioEnabled ? _historyPlaybackSpeedStep : null;
+
+        internal void LoadHistoryAudioOptions()
+        {
+            _historyAudioEnabled = AppStateStore.GetBool("history_audio_enabled", true);
+            var speed = AppStateStore.GetDouble("history_playback_speed_step", 0);
+            _historyPlaybackSpeedStep = double.IsFinite(speed) ? (int)Math.Clamp(Math.Round(speed), 0, 4) : 0;
+        }
+
+        public async Task ApplyHistoryAudioAsync(double? speed)
+        {
+            if (speed.HasValue && speed is not (0 or 1 or 2 or 3 or 4)) return;
+            _historyAudioEnabled = speed.HasValue;
+            if (speed.HasValue)
+            {
+                _historyPlaybackSpeedStep = (int)speed.Value;
+                AppStateStore.SetDouble("history_playback_speed_step", _historyPlaybackSpeedStep);
+            }
+            AppStateStore.SetBool("history_audio_enabled", _historyAudioEnabled);
+            if (!_historyAudioEnabled) await StopAsync();
+            NotifyHistoryToolbarState();
+        }
+
+        private PlaybackPause _historyPause = new();
+        public string HistoryPlayIcon => _isQueuePlaybackRunning && !_historyPause.IsPaused && !CanResumeMobilePlayback ? "mc_pause.png" : "mc_play.png";
+        public string HistoryPlayDescription => HistoryPlayIcon == "mc_play.png" ? "Play" : "Pause";
+
         private Task StopAsync()
         {
             var lease = Volatile.Read(ref _historyOwnership);
@@ -129,6 +223,7 @@ namespace JoesScanner.ViewModels
             if (_activeCall != null)
                 _activeCall.IsPlaying = false;
             _isQueuePlaybackRunning = false;
+            _historyPause = new();
             if (StatusText == HistoryPlayingStatus || StatusText == HistoryPreparingStatus)
                 StatusText = _historySelectionRequests.HasManualSelection ? HistoryPreparingStatus :
                     _historyPageError ?? HistoryResultStatus();
@@ -137,7 +232,7 @@ namespace JoesScanner.ViewModels
 
         private bool CanResumeMobilePlayback => _isQueuePlaybackRunning && MobilePlaybackRequiresPlay;
         public bool IsStopEnabled => _isPaging || _isQueuePlaybackRunning || _historySelectionRequests.HasManualSelection;
-        public bool IsPlayEnabled => CanResumeMobilePlayback || (!IsStopEnabled && CanNavigateHistory);
+        public bool IsPlayEnabled => _historyAudioEnabled && (_isQueuePlaybackRunning || (!IsStopEnabled && CanNavigateHistory));
         public bool ShowHistoryPlayButton => !IsStopEnabled || CanResumeMobilePlayback;
         public bool ShowHistoryStopButton => IsStopEnabled;
 
@@ -149,13 +244,16 @@ namespace JoesScanner.ViewModels
 
         private void NotifyHistoryToolbarState()
         {
+            _playbackOwnership.RefreshTransport();
+            OnPropertyChanged(nameof(HistoryPlayIcon));
+            OnPropertyChanged(nameof(HistoryPlayDescription));
             OnPropertyChanged(nameof(ShowHistoryPlayButton));
             OnPropertyChanged(nameof(ShowHistoryStopButton));
             RefreshCommandStates();
         }
 
         private int ActiveHistoryIndex => _activeCall == null ? -1 : Calls.IndexOf(_activeCall);
-        private bool CanNavigateHistory => !IsLoading && HasHistoryResults && OwnsHistoryPage(_historyOwnership);
+        private bool CanNavigateHistory => _historyAudioEnabled && !IsLoading && HasHistoryResults && OwnsHistoryPage(_historyOwnership);
         private bool CanGoHistoryPrevious => CanNavigateHistory &&
             (ActiveHistoryIndex < Calls.Count - 1 || _historyResults?.HasMore == true);
         private bool CanGoHistoryNext => CanNavigateHistory && ActiveHistoryIndex > 0;
@@ -302,6 +400,7 @@ namespace JoesScanner.ViewModels
             var request = _historyPlaybackRequests.Begin(manual: true, selection.Lease.Token);
             if (_activeCall != null)
                 _activeCall.IsPlaying = false;
+            _historyPause = new();
             _isQueuePlaybackRunning = true;
             if (!_isPaging)
                 StatusText = _historyPageError ?? HistoryPlayingStatus;
@@ -382,7 +481,7 @@ namespace JoesScanner.ViewModels
             var owner = playback.Snapshot.Access.Operation;
             using var lifetime = playback.Snapshot.Access.Link(playback.Request.Token);
             var token = lifetime.Token;
-            var completion = new PlaybackCompletion();
+            var completion = new PlaybackCompletion { Pause = _historyPause };
             completion.Bind(owner);
             if (onStarted != null)
                 completion.OnStarted(onStarted);
@@ -412,7 +511,7 @@ namespace JoesScanner.ViewModels
                     if (rate == null)
                         throw new OperationCanceledException(token);
 
-                    await RunAuthorizedHistoryAudioAsync(playback.Snapshot, call, token, authorizedToken =>
+                    await RunAuthorizedHistoryAudioAsync(playback.Snapshot, call, token, completion, authorizedToken =>
                         _playbackOwnership.RunNativeAsync(playback.Lease, authorizedToken, async nativeToken =>
                     {
                         RequireHistoryRecordingAccess(playback.Snapshot, call);

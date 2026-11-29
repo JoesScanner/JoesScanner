@@ -15,6 +15,9 @@ internal static class FreshLiveSessionContractTests
         var directory = Directory.CreateTempSubdirectory("JoesScanner.FreshLiveSession-");
         (string Name, Func<string, Task> Run)[] cases =
         [
+            ("System controls follow monitoring and disconnected playback ownership", TransportOwnershipAsync),
+            ("Only the current evicted automatic pin can take manual ownership", EvictedPinAsync),
+            ("User pause preserves admission and suppresses playback until explicit resume or Jump", PauseSessionAsync),
             ("SES-01 AutoPlay Off launches without a scanner transport", AutoPlayOffAsync),
             ("SES-02 / SES-06 AutoPlay On launches at the fresh Live edge", AutoPlayOnAsync),
             ("SES-03 On-screen and system Play drive the queue with AutoPlay Off", UserPlayAsync),
@@ -110,12 +113,108 @@ internal static class FreshLiveSessionContractTests
         var windowReady = Handoff.Signal();
         var launch = delayedLaunch.StartMonitoringWithAutoplayAsync(() => windowReady.Task);
         await delayedLaunch.PressPlayStopForTestAsync();
-        await delayedLaunch.PressPlayStopForTestAsync();
+        await delayedLaunch.StopMonitoringAsync();
         windowReady.TrySetResult();
         await launch.WaitAsync(Watchdog);
         Handoff.Check(delayedLaunch.OpenedTransportsForTest == 1 &&
             delayedLaunch.MonitoringGenerationForContractTest == null,
             "A delayed startup decision must honor an explicit Stop in the same process.");
+    }
+
+    private static async Task TransportOwnershipAsync(string path)
+    {
+        var audio = new HandoffAudio();
+        var live = new MainViewModel(new PlaybackOwnership(), audio, path);
+        await live.StartMonitoringAsync();
+        var idle = live.TransportForTest!;
+        Handoff.Check(idle.Pause && idle.Stop && !idle.Play && !idle.Next && !idle.Previous, "Idle controls.");
+        await live.SetAudioForTestAsync(false);
+        Handoff.Check(live.TransportForTest is { Play: true, Pause: false, Stop: true }, "Muted controls.");
+        await live.AddForTestAsync("muted");
+        await live.SetAudioForTestAsync(true);
+        Handoff.Check(!await live.IsPendingForTestAsync("muted"), "Re-enable retained a muted backlog.");
+        await live.AddForTestAsync("one-shot");
+        var card = live.CardForTest("one-shot");
+        await live.StopMonitoringAsync();
+        var started = Handoff.Signal();
+        audio.Playing = (_, token) => { started.TrySetResult(); return Task.Delay(Timeout.InfiniteTimeSpan, token); };
+        var oneShot = live.PressVisibleCardForTestAsync(card);
+        await started.Task.WaitAsync(Watchdog);
+        try
+        {
+            var current = live.TransportForTest!;
+            Handoff.Check(current.Pause && current.Stop && !current.Previous && !current.Next &&
+                !idle.CanDispatch(current, MediaCommand.Stop), "Obsolete monitoring command accepted.");
+            await live.PressSystemPauseForTestAsync();
+            Handoff.Check(live.TransportForTest is { Play: true, Pause: false }, "Standalone pause failed.");
+            await live.PressSystemPlayForTestAsync();
+            Handoff.Check(live.TransportForTest is { Pause: true } && live.MonitoringGenerationForContractTest == null &&
+                audio.Started.Count == 1, "Standalone resume started a session or replayed the clip.");
+        }
+        finally { await live.PressSystemStopForTestAsync(); }
+        await oneShot.WaitAsync(Watchdog);
+        Handoff.Check(live.TransportForTest == null && audio.Completed.IsEmpty, "Standalone Stop leaked its player.");
+    }
+
+    private static async Task EvictedPinAsync(string path)
+    {
+        var audio = new HandoffAudio();
+        var live = new MainViewModel(new PlaybackOwnership(), audio, path);
+        await live.StartMonitoringAsync();
+        await live.AddForTestAsync("pin");
+        var started = Handoff.Signal();
+        var replayed = Handoff.Signal();
+        audio.Playing = (_, token) =>
+        {
+            if (!started.TrySetResult()) replayed.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        };
+        var queue = live.StartQueueForTestAsync();
+        await started.Task.WaitAsync(Watchdog);
+        var pin = live.ActiveLiveCard!;
+        live.EvictCardForTest(pin);
+        await live.PressVisibleCardForTestAsync(new CallItem { BackendId = pin.BackendId, ServerId = pin.ServerId });
+        Handoff.Check(audio.Started.Count == 1, "Unowned evicted lookalike was selected.");
+        var select = live.PressVisibleCardForTestAsync(pin);
+        try
+        {
+            await replayed.Task.WaitAsync(Watchdog);
+            Handoff.Check(live.ManualNativeRequestActiveForTest && live.RetainedManualCard == pin,
+                "Current pin was lost during manual takeover.");
+        }
+        finally { await live.StopMonitoringAsync(); }
+        await Task.WhenAll(queue, select).WaitAsync(Watchdog);
+        Handoff.Check(live.RetainedManualCard == null, "Retired manual card remained selectable.");
+    }
+
+    private static async Task PauseSessionAsync(string path)
+    {
+        var audio = new HandoffAudio();
+        var owner = new PlaybackOwnership();
+        var live = new MainViewModel(owner, audio, path);
+        await live.StartMonitoringAsync();
+        var generation = live.MonitoringGenerationForContractTest;
+        await live.PressPlayStopForTestAsync();
+        live.TrackInterruptionsForTest(TimeProvider.System);
+        await live.SignalInterruptionForTestAsync(LiveInterruptionSource.Connection, true);
+        await live.SignalInterruptionForTestAsync(LiveInterruptionSource.Connection, false);
+        Handoff.Check(live.InterruptionIsBlockingForTest && !live.HasInterruptCheckpointForTest,
+            "Reconnect during intentional pause must not arm a recovery jump or release the pause.");
+        await live.DeliverForTestAsync("paused");
+        Handoff.Check(await live.IsPendingForTestAsync("paused") && audio.Completed.Count == 0 &&
+            live.MonitoringGenerationForContractTest == generation, "Paused admission must remain pending on the same run.");
+        await live.PressSystemPlayForTestAsync();
+        await live.ResumedQueue.WaitAsync(Watchdog);
+        Handoff.Check(audio.Completed.Contains("paused"), "Explicit resume must advance the retained recording.");
+        await live.PressPlayStopForTestAsync();
+        var history = owner.EnterHistory();
+        owner.LeaveHistory(history);
+        Handoff.Check(live.InterruptionIsBlockingForTest, "History releasing ownership overrode the Live pause.");
+        await live.JumpForTestAsync();
+        Handoff.Check(!live.InterruptionIsBlockingForTest, "Explicit Jump must release the Live pause.");
+        await live.PressPlayStopForTestAsync();
+        await live.StopMonitoringAsync();
+        Handoff.Check(live.MonitoringGenerationForContractTest == null, "Stop must retire a paused session.");
     }
 
     private static async Task UserPlayAsync(string path)
@@ -132,7 +231,7 @@ internal static class FreshLiveSessionContractTests
             "The visible Play handler must start continuous automatic playback with AutoPlay Off.");
 
         var oldCard = live.CardForTest("first");
-        await live.PressPlayStopForTestAsync();
+        await live.StopMonitoringAsync();
         Handoff.Check(live.MonitoringGenerationForContractTest == null &&
             live.VisibleCallIdsForContractTest.SequenceEqual(["second", "first"]),
             "The visible Stop handler must retain review cards.");
@@ -168,7 +267,7 @@ internal static class FreshLiveSessionContractTests
         try
         {
             await started.Task.WaitAsync(Watchdog);
-            await live.PressPlayStopForTestAsync().WaitAsync(Watchdog);
+            await live.StopMonitoringAsync().WaitAsync(Watchdog);
             await playing.WaitAsync(Watchdog);
             Handoff.Check(live.MonitoringGenerationForContractTest == null && await live.PendingHeadForTestAsync() == null,
                 "Stop must retire the listening run and leave no eligible pending playback.");
@@ -200,7 +299,7 @@ internal static class FreshLiveSessionContractTests
         try
         {
             await oldRead.Reached.Task.WaitAsync(Watchdog);
-            await live.PressPlayStopForTestAsync().WaitAsync(Watchdog);
+            await live.StopMonitoringAsync().WaitAsync(Watchdog);
             await live.PressPlayStopForTestAsync().WaitAsync(Watchdog);
             var replacement = live.MonitoringGenerationForContractTest;
             Handoff.Check(replacement.HasValue && replacement != firstGeneration,
@@ -296,7 +395,7 @@ internal static class FreshLiveSessionContractTests
         try
         {
             await issued.Task.WaitAsync(Watchdog);
-            await live.PressPlayStopForTestAsync();
+            await live.StopMonitoringAsync();
             Handoff.Check(requestToken.IsCancellationRequested, "Stop must cancel the active metadata request.");
             await live.PressPlayStopForTestAsync();
             await live.AddForTestAsync("new-card");
@@ -310,7 +409,7 @@ internal static class FreshLiveSessionContractTests
             Handoff.Check(live.MetadataRequestsForTest == 2 && live.MetadataUpdatesForTest == 1,
                 "Passive refresh must still publish current-session results while Running.");
 
-            await live.PressPlayStopForTestAsync();
+            await live.StopMonitoringAsync();
             await live.RefreshStaleCallMetadataAsync();
             Handoff.Check(live.MetadataRequestsForTest == 2 && live.VisibleCallIdsForContractTest.SequenceEqual(["new-card"]),
                 "Passive refresh while Stopped must leave the retained review cards alone.");

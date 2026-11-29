@@ -55,7 +55,7 @@ public partial class MainViewModel
 #endif
 
     private bool IsLiveInterruptionBlockingPlayback =>
-        _interruptionJump != null || _interruption?.IsInterrupted == true;
+        _livePause.IsPaused || _interruptionJump != null || _interruption?.IsInterrupted == true;
 
     private void StartInterruptionTracking(TimeProvider? clock = null)
     {
@@ -128,7 +128,7 @@ public partial class MainViewModel
             return Task.CompletedTask;
         var explicitPlay = episode.RequiresPlay;
         var manual = _selectingManualPlayback || _playbackRequests.HasManualSelection;
-        episode.SetBlocked(source, blocked, requiresPlay, beganAt, trackRecovery: !manual);
+        episode.SetBlocked(source, blocked, requiresPlay, beganAt, trackRecovery: !manual && !_livePause.IsPaused);
         if (explicitPlay != episode.RequiresPlay)
             NotifyPlaybackResumeState();
         if (blocked)
@@ -174,7 +174,7 @@ public partial class MainViewModel
 
     private Task RecoverInterruptedPlaybackAsync(bool userInitiated = false)
     {
-        if (_interruption is not { } episode || _interruptionJump != null || _selectingManualPlayback ||
+        if (_livePause.IsPaused || _interruption is not { } episode || _interruptionJump != null || _selectingManualPlayback ||
             _playbackRequests.HasManualSelection || _transportLookups.HasManualSelection ||
             _monitoring.Current is not { } run || !_monitoring.CanRecover(run) ||
             _playbackOwnership.Live is not { } live || !AudioEnabled ||

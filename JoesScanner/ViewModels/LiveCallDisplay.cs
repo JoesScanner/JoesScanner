@@ -11,6 +11,25 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
     Func<CallItem, bool>? favorite = null)
 {
     private readonly Dictionary<Guid, ServerProjection> _projections = [];
+    private CallItem? _automatic;
+    private readonly ServerProjection _combined = new(calls);
+    internal ReadOnlyObservableCollection<CallItem> CombinedCards => _combined.Cards;
+    private CallItem? _manualCard;
+    private HashSet<CallItem>? _cardsAtSelection;
+
+    internal void PinAutomatic(CallItem? active, CallItem? manualCard = null)
+    {
+        if (ReferenceEquals(active, _automatic) && ReferenceEquals(manualCard, _manualCard)) return;
+        if (!ReferenceEquals(manualCard, _manualCard))
+        {
+            _manualCard = manualCard;
+            _cardsAtSelection = manualCard == null ? null : calls.ToHashSet();
+        }
+        _automatic = active;
+        ReconcileProjections();
+        RefreshFavorites();
+    }
+
     private readonly ServerProjection _favorites = new([]);
     private readonly HashSet<CallItem> _observedCards = [];
     private Guid[] _servers = [];
@@ -21,7 +40,7 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
     internal const double PanelSpacing = 8;
     internal ObservableCollection<CallItem> Combined => calls;
     internal ReadOnlyObservableCollection<CallItem> Favorites => _favorites.Cards;
-    internal LiveReadingState CombinedReader { get; } = new(calls);
+    internal LiveReadingState CombinedReader => _combined.Reader;
     internal LiveReadingState FavoritesReader => _favorites.Reader;
     internal IReadOnlyList<Guid> Servers => _servers;
     internal bool Separate { get; private set; } = separate;
@@ -79,6 +98,7 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
         {
             projection = new ServerProjection(calls.Where(call => call.ServerId == id));
             _projections.Add(id, projection);
+            Reconcile(projection, calls.Where(card => card.ServerId == id), PinFor(_automatic, recorder: id), PinFor(_manualCard, recorder: id));
         }
         return projection;
     }
@@ -171,81 +191,62 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
                 valid.Add(card);
         }
 
-        var current = _favorites.Items;
-        var members = valid.ToHashSet();
+        Reconcile(_favorites, valid, PinFor(_automatic, favoritesOnly: true), PinFor(_manualCard, favoritesOnly: true));
+    }
+
+    private void Reconcile(ServerProjection projection, IEnumerable<CallItem> source, CallItem? active, CallItem? manual = null)
+    {
+        var wanted = source.ToList();
+        if (manual != null && !wanted.Contains(manual) && _cardsAtSelection != null)
+        {
+            // Keep the tapped slot relative to the cards already on screen. Later
+            // arrivals go above a manual selection just as in the ordinary list.
+            var index = wanted.FindIndex(_cardsAtSelection.Contains);
+            if (index < 0) index = wanted.Count;
+            if (index < CardLimit) wanted.Insert(index, manual);
+            if (wanted.Count > CardLimit) wanted.RemoveAt(CardLimit);
+        }
+        if (active != null && !ReferenceEquals(active, manual))
+        {
+            wanted.Remove(active);
+            wanted.Insert(0, active);
+            if (wanted.Count > CardLimit) wanted.RemoveAt(CardLimit);
+        }
+        var current = projection.Items;
+        var members = wanted.ToHashSet();
         for (var i = current.Count - 1; i >= 0; i--)
             if (!members.Contains(current[i]))
             {
-                FavoritesReader.ForgetCard(current[i]);
+                projection.Reader.ForgetCard(current[i]);
                 current.RemoveAt(i);
             }
-        for (var i = 0; i < valid.Count; i++)
+        // Restore a former pin with one native move, even near the 500-card limit.
+        if (current.Count > 0 && wanted.IndexOf(current[0]) is var home && home > 0 &&
+            wanted.Count > 1 && current.Count > 1 && ReferenceEquals(current[1], wanted[0]))
+            current.Move(0, Math.Min(home, current.Count - 1));
+        for (var i = 0; i < wanted.Count; i++)
         {
-            if (i < current.Count && ReferenceEquals(current[i], valid[i]))
-                continue;
-            var previous = current.IndexOf(valid[i]);
-            if (previous >= 0)
-                current.Move(previous, i);
-            else
-                current.Insert(i, valid[i]);
+            if (i < current.Count && ReferenceEquals(current[i], wanted[i])) continue;
+            var previous = current.IndexOf(wanted[i]);
+            if (previous >= 0) current.Move(previous, i);
+            else current.Insert(i, wanted[i]);
         }
-        FavoritesReader.RefreshBookmark();
+        projection.Reader.RefreshBookmark();
     }
 
     private void ReconcileProjections()
     {
+        Reconcile(_combined, calls, _automatic, _manualCard);
         foreach (var (id, projection) in _projections)
-        {
-            var current = calls.Where(call => call.ServerId == id).ToArray();
-            if (!projection.Items.SequenceEqual(current))
-            {
-                projection.Items.Clear();
-                foreach (var card in current)
-                    projection.Items.Add(card);
-            }
-            projection.Reader.RetainVisibleAdmissions();
-            projection.Reader.RefreshBookmark();
-        }
+            Reconcile(projection, calls.Where(card => card.ServerId == id), PinFor(_automatic, recorder: id), PinFor(_manualCard, recorder: id));
     }
 
     private void OnCallsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action == NotifyCollectionChangedAction.Reset)
-            ResetReaders();
-        CombinedReader.RefreshBookmark();
+        if (e.Action == NotifyCollectionChangedAction.Reset) ResetReaders();
+        ReconcileProjections();
         ObserveFavoriteCards();
         RefreshFavorites();
-        if (e.Action is NotifyCollectionChangedAction.Move or NotifyCollectionChangedAction.Reset)
-        {
-            ReconcileProjections();
-            return;
-        }
-
-        if (e.OldItems != null)
-            foreach (CallItem old in e.OldItems)
-            {
-                CombinedReader.ForgetCard(old);
-                if (old.ServerId is { } id && _projections.TryGetValue(id, out var projection))
-                {
-                    projection.Reader.ForgetCard(old);
-                    projection.Items.Remove(old);
-                    projection.Reader.RefreshBookmark();
-                }
-            }
-
-        if (e.NewItems == null)
-            return;
-        var offset = e.NewStartingIndex;
-        foreach (CallItem added in e.NewItems)
-        {
-            if (added.ServerId is { } id && _projections.TryGetValue(id, out var projection))
-            {
-                var index = calls.Take(offset).Count(card => card.ServerId == id);
-                projection.Items.Insert(index, added);
-                projection.Reader.RefreshBookmark();
-            }
-            offset++;
-        }
     }
 
     // This only evicts a display reference. The durable queue, including rows

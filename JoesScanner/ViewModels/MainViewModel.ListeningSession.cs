@@ -30,9 +30,38 @@ public partial class MainViewModel
     public Task StopMonitoringAsync() =>
         MainThread.InvokeOnMainThreadAsync(StopMonitoringCoreAsync);
 
+    private PlaybackPause _livePause = new();
+
+    private bool IsStandaloneLivePlayback => _monitoring.Current == null &&
+        _nativeLiveRequest is { IsManual: true, CanContinue: true } && _playbackOwnership.Live != null;
+
+    private MediaTransportState? LiveTransport()
+    {
+        var standalone = IsStandaloneLivePlayback;
+        var run = _monitoring.Current;
+        if (!standalone && run?.IsActive != true) return null;
+        object owner = _nativeLiveRequest is { CanContinue: true } request ? request : run!;
+        var play = standalone ? StandaloneOffersPlay : _livePause.IsPaused || ShowPausedPlaybackActions || !AudioEnabled;
+        var adjacent = standalone ? default : AdjacentLiveCards();
+        return new(owner, play, !play, true, adjacent.Previous != null, adjacent.Next != null);
+    }
+
+    private bool StandaloneOffersPlay => _livePause.IsPaused || CanResumePlayback;
+
+    private Task PauseLiveAsync() => MainThread.InvokeOnMainThreadAsync(() =>
+    {
+        if ((!IsStandaloneLivePlayback && _monitoring.Current?.IsActive != true) || _playbackOwnership.Live == null) return;
+        _livePause.Set(true);
+        _transportLookups.RetireCurrent();
+        CancelSourceRecoveryJump();
+        _interruption?.DiscardRecovery();
+        NotifyPlaybackResumeState();
+    });
+
     private Task ToggleConnectionAsync() =>
+        IsStandaloneLivePlayback ? (StandaloneOffersPlay ? SystemPlayAsync() : PauseLiveAsync()) :
         _monitoring.Current == null ? StartMonitoringAsync() :
-        ShowPausedPlaybackActions ? SystemPlayAsync() : StopMonitoringAsync();
+        _livePause.IsPaused || ShowPausedPlaybackActions || !AudioEnabled ? SystemPlayAsync() : PauseLiveAsync();
 
     private bool ActivateFreshListeningSession(MonitoringLifecycle.Run run)
     {
@@ -40,6 +69,7 @@ public partial class MainViewModel
             return false;
 
         Interlocked.Increment(ref _audioToggleSerial);
+        _livePause = new();
         LiveDisplayGeneration++;
         Calls.Clear();
         AddressAlerts.Clear();
@@ -52,7 +82,15 @@ public partial class MainViewModel
     }
 
     private Task PlayVisibleCallAsync(CallItem? item) =>
-        item != null && Calls.Contains(item) ? OnCallTappedAsync(item) : Task.CompletedTask;
+        item == null ? Task.CompletedTask :
+        Calls.Contains(item) ? OnCallTappedAsync(item) :
+        IsSelectableActivePin(item) ? OnCallTappedAsync(item, _activeLiveAttempt) : Task.CompletedTask;
+
+    private bool IsSelectableActivePin(CallItem item) =>
+        IsAutomaticActiveCard && ReferenceEquals(item, ActiveLiveCard) &&
+        _activeLiveAttempt is { IsFinished: false } attempt && ReferenceEquals(_nativeLiveCompletion, attempt) &&
+        _nativeLiveRequest is { CanContinue: true } && _playbackOwnership.Live != null &&
+        ScopeOf(item) is { } scope && !string.IsNullOrEmpty(item.BackendId) && scope.MatchesCard(item, item.BackendId);
 
     private Task SystemPlayAsync()
     {
@@ -66,10 +104,20 @@ public partial class MainViewModel
 
             if (run == null)
             {
+                if (IsStandaloneLivePlayback)
+                {
+                    _livePause.Set(false);
+                    NotifyPlaybackResumeState();
+                    if (CanResumePlayback) await ResumeMobilePlaybackAsync();
+                    return;
+                }
                 await StartMonitoringAsync();
                 return;
             }
 
+            _livePause.Set(false);
+            NotifyPlaybackResumeState();
+            if (!AudioEnabled) await ApplyAudioMenuSelectionAsync(PlaybackSpeedStep);
             if (CanResumePlayback)
             {
                 await ResumeMobilePlaybackAsync();
@@ -87,8 +135,18 @@ public partial class MainViewModel
     private Task SystemStopAsync()
     {
         var run = _monitoring.Current;
+        var standalone = _nativeLiveRequest;
         return MainThread.InvokeOnMainThreadAsync(() =>
-            run != null && _monitoring.Current == run ? StopMonitoringAsync() : Task.CompletedTask);
+        {
+            if (run != null && _monitoring.Current == run) return StopMonitoringAsync();
+            if (IsStandaloneLivePlayback && ReferenceEquals(standalone, _nativeLiveRequest))
+            {
+                InvalidateLivePlayback();
+                _livePause = new();
+                NotifyPlaybackResumeState();
+            }
+            return Task.CompletedTask;
+        });
     }
 
     private Task SystemNavigateAsync(int direction)
