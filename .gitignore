@@ -26,7 +26,14 @@ msbuild.binlog
 JoesScanner/Package.StoreAssociation.xml
 **/publish/
 **/Publish/
-JoesScanner/Installer/
+JoesScanner/Installer/*
+!JoesScanner/Installer/build-installer.cmd
+!JoesScanner/Installer/Build-Installer.ps1
+!JoesScanner/Installer/Verify-Payload.ps1
+!JoesScanner/Installer/Test-Packaging.ps1
+!JoesScanner/Installer/JoesScannerSetup.iss
+!JoesScanner/Installer/logo.ico
+!JoesScanner/Installer/README.md
 .env
 .env.*
 secrets.json
@@ -42,3 +49,4 @@ secrets.json
 /JoesScanner/API_Plugin/joes-scanner-auth/includes/*
 !/JoesScanner/API_Plugin/joes-scanner-auth/includes/*.php
 *.sln
+!JoesScanner/Installer/Build-MSIX.ps1
