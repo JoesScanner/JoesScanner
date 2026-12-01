@@ -239,7 +239,7 @@ internal static class MobileInterruptionIntegrationTests
         {
             using var attempt = new MobileRecordingAttempt(completion);
             attempt.Start();
-            if (id == "original")
+            if (id == "original" && retiredCompletion == null)
             {
                 retiredCompletion = completion;
                 original.SetResult();
@@ -268,8 +268,9 @@ internal static class MobileInterruptionIntegrationTests
         permit.SetResult();
         await Task.WhenAll(worker, manual).WaitAsync(Timeout);
         await live.ResumedQueue.WaitAsync(Timeout);
-        Check(player.Completed.SequenceEqual(["manual", "manual-successor"]),
-            "The explicit recording and its traversal must win over the old long recovery.");
+        Check(player.Started.SequenceEqual(["original", "manual", "original", "manual-successor"]) &&
+            player.Completed.SequenceEqual(["manual", "original", "manual-successor"]),
+            "The manual clip owns its turn and the interrupted pending original remains eligible after handoff.");
         await live.StopForTestAsync();
         Console.WriteLine("PASS Manual selection supersedes recovery and fences delayed focus callbacks from the previous native owner");
     }

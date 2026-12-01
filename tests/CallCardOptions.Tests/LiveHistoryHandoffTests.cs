@@ -12,6 +12,7 @@ internal static class LiveHistoryHandoffTests
         var directory = Directory.CreateTempSubdirectory("JoesScanner.PlaybackHandoff-");
         try
         {
+            await PresentedOrderTests.AllSelectionsAsync(directory.FullName);
             await PendingSelectionAsync(Path.Combine(directory.FullName, "selection.sqlite"), closeBeforeRead: false);
             await PendingSelectionAsync(Path.Combine(directory.FullName, "rapid.sqlite"), closeBeforeRead: true);
             await ActivePlaybackAsync(Path.Combine(directory.FullName, "active.sqlite"));
@@ -360,10 +361,10 @@ internal static class LiveHistoryHandoffTests
         releasePlayer.TrySetResult();
         await Task.WhenAll(original, latest).WaitAsync(token);
         await live.ResumedQueue.WaitAsync(token);
-        Check(player.Started.SequenceEqual(["playing", "latest", "backlog"]) &&
-              player.Completed.SequenceEqual(["latest", "backlog"]) &&
-              await live.IsPendingForTestAsync("playing") && await live.IsPendingForTestAsync("two"),
-            "The latest tap must own playback and bypass older pending rows without marking them terminal.");
+        Check(player.Started.SequenceEqual(["playing", "latest", "playing", "two", "three", "backlog"]) &&
+              player.Completed.SequenceEqual(["latest", "playing", "two", "three", "backlog"]) &&
+              !await live.IsPendingForTestAsync("playing") && !await live.IsPendingForTestAsync("two"),
+            "Only the latest prepared selection can take over. Every still-pending recording remains eligible after handoff.");
         Console.WriteLine("PASS The latest prepared card takes the native owner and resumes durable FIFO");
     }
 
@@ -480,7 +481,7 @@ internal static class LiveHistoryHandoffTests
         var previous = live.NavigateForTestAsync(1);
         Check(await started.Reader.ReadAsync(token) == "muted", "Previous must allow an explicit selection of a muted visible recording.");
         var next = live.NavigateForTestAsync(-1);
-        Check(await started.Reader.ReadAsync(token) == "middle", "Next must use the playing call's arrival anchor.");
+        Check(await started.Reader.ReadAsync(token) == "middle", "Next must use the playing card's displayed position.");
         Check(await live.IsPendingForTestAsync("old") && await live.IsPendingForTestAsync("middle"),
             "Transport cancellation must leave interrupted rows pending.");
         live.TrackJumpScrollForTest();
@@ -499,7 +500,7 @@ internal static class LiveHistoryHandoffTests
         Check(live.JumpScrollRequestsForTest == 1,
             "Natural clip completion and queue resume must not issue duplicate visual navigation.");
         Check(await live.IsPendingForTestAsync("new"), "An arrival after Jump must remain eligible.");
-        Console.WriteLine("PASS Previous, Next, and Jump preempt native playback using the durable arrival anchor");
+        Console.WriteLine("PASS Previous, Next, and Jump preempt native playback with explicit playback ownership");
     }
 
     private static async Task StopDuringNativePlaybackAsync(string path, bool manual)
@@ -583,10 +584,10 @@ internal static class LiveHistoryHandoffTests
             await live.AddForTestAsync(id);
         await live.SelectAddressForTestAsync("alert");
         await live.ResumedQueue.WaitAsync(TimeSpan.FromSeconds(10));
-        Check(player.Completed.SequenceEqual(["alert", "newer-one", "newer-two"]) &&
-              await live.IsPendingForTestAsync("earlier-pending"),
-            "The alert anchors playback at its arrival and keeps bypassed recordings available for explicit retrieval.");
-        Console.WriteLine("PASS Address alerts continue toward Live from the selected arrival");
+        Check(player.Completed.SequenceEqual(["alert", "earlier-pending", "newer-one", "newer-two"]) &&
+              !await live.IsPendingForTestAsync("earlier-pending"),
+            "An unpresented alert plays once, then the full eligible pending queue resumes.");
+        Console.WriteLine("PASS Offscreen address alerts preserve pending automatic playback");
     }
 
     private static async Task FiltersDuringManualPlaybackAsync(string path)
@@ -598,7 +599,7 @@ internal static class LiveHistoryHandoffTests
         };
         await live.StartForTestAsync();
         foreach (var id in new[] { "hidden", "muted", "playing" })
-            await live.AddForTestAsync(id);
+            await live.AddForTestAsync(id, previouslyPlayed: true);
         await live.SelectForTestAsync("hidden");
         await live.ResumedQueue.WaitAsync(TimeSpan.FromSeconds(10));
         Check(player.Completed.SequenceEqual(["hidden", "playing"]),
@@ -606,7 +607,7 @@ internal static class LiveHistoryHandoffTests
         await live.SelectForTestAsync("muted");
         await live.ResumedQueue.WaitAsync(TimeSpan.FromSeconds(10));
         Check(player.Completed.SequenceEqual(["hidden", "playing", "muted", "playing"]),
-            "The explicit Mute selection must work and its replay must continue FIFO.");
+            "The explicit Mute selection must work and its replay must continue to the card above it.");
         Console.WriteLine("PASS Mute and Disable allow explicit playback and suppress automatic advancement");
     }
 
@@ -621,10 +622,16 @@ internal static class LiveHistoryHandoffTests
         var token = timeout.Token;
         using var started = new SemaphoreSlim(0);
         var releaseD = Signal();
+        var firstB = true;
         player.Playing = (id, cancellation) =>
         {
             if (id is "B" or "D") started.Release();
-            return id == "B" ? Task.Delay(Timeout.Infinite, cancellation) :
+            if (id == "B" && firstB)
+            {
+                firstB = false;
+                return Task.Delay(Timeout.Infinite, cancellation);
+            }
+            return
                 id == "D" ? releaseD.Task.WaitAsync(cancellation) : Task.CompletedTask;
         };
 
@@ -633,18 +640,18 @@ internal static class LiveHistoryHandoffTests
         var seek = live.SelectForTestAsync("D");
         await started.WaitAsync(token);
         await live.AddForTestAsync("HTTP-after-D", origin: RecordingOrigin.History);
-        Check(live.CallsWaiting == 2, "The Live counter must count E and the new call, without including bypassed B or C.");
+        Check(live.CallsWaiting == 4, "The pending count must still include interrupted B, C, E and the new call.");
         releaseD.TrySetResult();
         await Task.WhenAll(queue, seek).WaitAsync(token);
         await live.ResumedQueue.WaitAsync(token);
         await live.AddForTestAsync("Live-after-catch-up");
         await live.StartQueueForTestAsync().WaitAsync(token);
 
-        Check(player.Started.SequenceEqual(["A", "B", "D", "E", "HTTP-after-D", "Live-after-catch-up"]) &&
-              player.Completed.SequenceEqual(["A", "D", "E", "HTTP-after-D", "Live-after-catch-up"]) &&
-              await live.IsPendingForTestAsync("B") && await live.IsPendingForTestAsync("C") && !live.AutoPlayForTest,
-            "D must anchor continuation at E and later HTTP/Live arrivals, retain bypassed rows, and leave AutoPlay off.");
-        Console.WriteLine("PASS Forward seek plays D, E, and later arrivals without returning to canceled B or pending C");
+        Check(player.Started.SequenceEqual(["A", "B", "D", "B", "C", "E", "HTTP-after-D", "Live-after-catch-up"]) &&
+              player.Completed.SequenceEqual(["A", "D", "B", "C", "E", "HTTP-after-D", "Live-after-catch-up"]) &&
+              !await live.IsPendingForTestAsync("B") && !await live.IsPendingForTestAsync("C") && !live.AutoPlayForTest,
+            "After explicit D, interrupted B and all eligible pending recordings resume without a seek.");
+        Console.WriteLine("PASS An offscreen selection retains interrupted B and pending C for automatic playback");
     }
 
     private static async Task BackwardManualReplayAsync(string path)
@@ -653,7 +660,7 @@ internal static class LiveHistoryHandoffTests
         var live = new MainViewModel(new PlaybackOwnership(), player, path);
         await live.StartForTestAsync();
         foreach (var id in new[] { "A", "B", "C", "offscreen", "D", "E" })
-            await live.AddForTestAsync(id, visible: id != "offscreen", previouslyPlayed: id is "A" or "C" or "E");
+            await live.AddForTestAsync(id, visible: id != "offscreen", previouslyPlayed: id != "offscreen");
         foreach (var id in new[] { "A", "C", "E", "offscreen" })
             await live.MarkCompletedForTestAsync(id);
 
@@ -676,7 +683,7 @@ internal static class LiveHistoryHandoffTests
               player.Completed.SequenceEqual(["B", "C", "D", "E", "F"]) &&
               !await live.IsPendingForTestAsync("C") && !await live.IsPendingForTestAsync("E") &&
               !await live.IsPendingForTestAsync("offscreen"),
-            "Backward seek must merge visible completed replays with pending FIFO, leaving terminal rows unchanged.");
+            "A new tap captures B through E and excludes the offscreen completed recording.");
         Console.WriteLine("PASS Backward seek plays B, C, D, E, and F while completed replays retain their dispositions");
     }
 
@@ -731,8 +738,7 @@ internal static class LiveHistoryHandoffTests
 
         var manual = live.SelectForTestAsync("selected");
         await started.Task.WaitAsync(token);
-        while (await live.PendingHeadForTestAsync() != "selected")
-            await Task.Delay(10, token);
+        Check(await live.PendingHeadForTestAsync() == "old", "Selecting a card must leave the pending head intact.");
         history.OpenForTest();
         await history.PlayForTestAsync().WaitAsync(token);
         await manual.WaitAsync(token);
@@ -765,7 +771,7 @@ internal static class LiveHistoryHandoffTests
         await live.AddForTestAsync("after-audio-on-2");
         await boundary;
         await live.StartQueueForTestAsync();
-        Check(player.Completed.SequenceEqual(["manual", "first-catch-up", "after-audio-on", "after-audio-on-2"]) &&
+        Check(player.Completed.SequenceEqual(["manual", "old-bypassed", "first-catch-up", "after-audio-on", "after-audio-on-2"]) &&
               !await live.IsPendingForTestAsync("muted-period") && !live.AutoPlayForTest,
             "Enabling audio must reserve its FIFO boundary ahead of subsequent arrivals without changing AutoPlay.");
 
@@ -775,7 +781,7 @@ internal static class LiveHistoryHandoffTests
         await reopened.AddForTestAsync("fresh-A");
         await reopened.AddForTestAsync("fresh-B");
         await reopened.StartQueueForTestAsync();
-        Check(player.Completed.SequenceEqual(["manual", "first-catch-up", "after-audio-on", "after-audio-on-2", "fresh-A", "fresh-B"]),
+        Check(player.Completed.SequenceEqual(["manual", "old-bypassed", "first-catch-up", "after-audio-on", "after-audio-on-2", "fresh-A", "fresh-B"]),
             "A fresh process must discard the prior listening cursor and old playback backlog.");
         Console.WriteLine("PASS Audio Off/On and fresh launch establish independent Live boundaries");
     }

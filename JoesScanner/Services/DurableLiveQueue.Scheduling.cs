@@ -11,41 +11,32 @@ public sealed partial class DurableLiveQueue
         """;
 
     internal Task<Selection[]> ReadReadyWindowAsync(IReadOnlyList<Run> runs, Func<Run, long> recoveryFloor,
-        int limit, CancellationToken token, long after = 0, IReadOnlyList<long>? visibleReplays = null,
+        int limit, CancellationToken token,
         LiveAutomaticAudioFilter? automatic = null) =>
         WithConnectionAsync(token, db =>
         {
             using var transaction = db.BeginTransaction(deferred: true);
             var choices = new List<Selection>();
-            // The caller scopes visible replays. Only pending rows need the
-            // SQLite audio filter, since completed payloads can be compacted.
-            var replayClause = visibleReplays is { Count: > 0 }
-                ? $"OR (q.disposition = 1 AND q.recovery_backlog = 0 AND q.arrival_sequence IN ({string.Join(", ", Enumerable.Range(0, visibleReplays.Count).Select(i => "$replay" + i))}))"
-                : string.Empty;
             foreach (var run in runs)
             {
                 token.ThrowIfCancellationRequested();
                 var source = AutomaticAudioClause(db, run, automatic);
                 using var query = EligibleCommand(db, run, recoveryFloor(run), $"""
                     SELECT q.recorded_utc, q.payload, q.origin, q.protected, q.account_scope, q.first_owner, q.arrival_sequence,
-                           q.recording_id, q.disposition, q.audio_revision, q.audio_recovered, coalesce(q.recording_id = s.resume_id, 0)
+                           q.recording_id, q.audio_revision, q.audio_recovered, coalesce(q.recording_id = s.resume_id, 0)
                     FROM live_queue_recordings q JOIN live_queue_servers s USING (server, account_scope)
-                    WHERE {EligibleRecording} AND q.arrival_sequence > $after AND (({ReadyPending} {source}) {replayClause})
+                    WHERE {EligibleRecording} AND {ReadyPending} {source}
                     ORDER BY q.arrival_sequence LIMIT $limit;
-                    """, ("$after", after), ("$limit", limit));
+                    """, ("$limit", limit));
                 AddAutomaticAudioParameters(query, automatic);
                 query.Transaction = transaction;
-                if (visibleReplays != null)
-                    for (var i = 0; i < visibleReplays.Count; i++)
-                        query.Parameters.AddWithValue("$replay" + i, visibleReplays[i]);
                 using var reader = query.ExecuteReader();
                 while (reader.Read())
                     choices.Add(new(run, Read(reader, reader.GetString(7)) with
                     {
-                        IsCompletedReplay = reader.GetInt32(8) == 1,
-                        AudioRevision = reader.GetInt64(9),
-                        AudioRecovered = reader.GetBoolean(10),
-                        Resuming = reader.GetBoolean(11)
+                        AudioRevision = reader.GetInt64(8),
+                        AudioRecovered = reader.GetBoolean(9),
+                        Resuming = reader.GetBoolean(10)
                     }));
             }
             transaction.Commit();

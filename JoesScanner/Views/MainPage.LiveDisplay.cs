@@ -301,7 +301,9 @@ public partial class MainPage
     private void RenderLiveDisplay()
     {
         var separate = !_favoritesLive && _liveDisplay.Separate;
-        _viewModel.SetVisibleLiveView(separate ? _liveDisplay.SelectedServer : null,
+        _viewModel.SetVisibleLiveView(_favoritesLive ? _liveDisplay.Favorites :
+            separate && _liveDisplay.SelectedServer is { } selected ? _liveDisplay.ForServer(selected) : _liveDisplay.CombinedCards,
+            separate ? _liveDisplay.SelectedServer : null,
             _favoritesLive ? _viewModel.Favorites.Contains : null);
         _favoritesViewport.Show(_handlersAttached && _favoritesLive);
         _combinedViewport.Show(_handlersAttached && !_favoritesLive && !separate);

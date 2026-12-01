@@ -27,15 +27,14 @@ public partial class MainViewModel
         }
     }
 
-    private CallItem ResolveDurableCard(DurableLiveQueue.Run durable, DurableLiveQueue.Recording row, CallItem? capturedReplay = null)
+    private CallItem ResolveDurableCard(DurableLiveQueue.Run durable, DurableLiveQueue.Recording row)
     {
         bool Matches(CallItem? item) => durable.MatchesCard(item, row.Id);
 
         var card = KnownLiveCards().FirstOrDefault(Matches);
         if (card == null)
         {
-            card = Matches(capturedReplay) ? capturedReplay :
-                Matches(_currentPlayingCall) ? _currentPlayingCall :
+            card = Matches(_currentPlayingCall) ? _currentPlayingCall :
                 Matches(_retryPlaybackCall) ? _retryPlaybackCall :
                 Matches(_lastPlayedCall) ? _lastPlayedCall : null;
         }
@@ -80,6 +79,9 @@ public partial class MainViewModel
 
     private void PresentStartedCall(CallItem card)
     {
+        if (card.PresentedInLiveSession == LiveDisplayGeneration)
+            return;
+        card.PresentedInLiveSession = LiveDisplayGeneration;
         if (RecordingIdentity.Find(Calls, card) != null)
             return;
 

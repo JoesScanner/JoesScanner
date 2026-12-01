@@ -11,7 +11,7 @@ internal static partial class IntelligentLivePlaybackTests
         AppPaths.DatabaseDirectory = directory;
         try
         {
-            await FavoritesArrivalOrderAsync(Path.Combine(directory, "favorites-arrival.db"));
+            await FavoritesDisplayOrderAsync(Path.Combine(directory, "favorites-arrival.db"));
             await FavoritesCompletedAndViewAsync(Path.Combine(directory, "favorites-completed.db"));
             await FavoritesFiltersAndLateAudioAsync(Path.Combine(directory, "favorites-filters.db"));
             await FavoritesMembershipChangesAsync(Path.Combine(directory, "favorites-membership.db"));
@@ -38,7 +38,7 @@ internal static partial class IntelligentLivePlaybackTests
         return live;
     }
 
-    private static async Task FavoritesArrivalOrderAsync(string path)
+    private static async Task FavoritesDisplayOrderAsync(string path)
     {
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "101"), (ServerB, "202"));
@@ -68,16 +68,16 @@ internal static partial class IntelligentLivePlaybackTests
         await tap.WaitAsync(FavoritesTimeout);
         await live.ResumedQueue.WaitAsync(FavoritesTimeout);
 
-        Check(player.Completed.SequenceEqual(["A/same-id", "B/same-id", "A/ordinary-newer"]),
-            "Recorder-scoped Favorites must play in arrival order, then the newer ordinary call may play automatically.");
-        Check(player.Rates.SequenceEqual([1.25, 1, 1]),
+        Check(player.Completed.SequenceEqual(["A/same-id", "B/same-id", "B/ordinary-old", "A/ordinary-newer"]),
+            "Recorder-scoped Favorites must play in displayed order before either pending ordinary call.");
+        Check(player.Rates.SequenceEqual([1.25, 1, 1.25, 1]),
             "Favorites catch-up speed must only consider later Favorites. The ordinary tail is separate.");
-        Check(await live.IsPendingForTestAsync("ordinary-old", ServerB) &&
+        Check(!await live.IsPendingForTestAsync("ordinary-old", ServerB) &&
             !await live.IsPendingForTestAsync("same-id", ServerA) && !await live.IsPendingForTestAsync("same-id", ServerB),
-            "A bypassed ordinary recording stays pending below the floor. Each recorder's Favorite completes independently.");
+            "Both ordinary recordings must stay eligible after the manual pass and complete independently.");
         Check(!live.AutoPlayForTest && live.OpenedTransportsForTest == 2,
             "Manual replay must preserve AutoPlay and both recorder transports.");
-        Console.WriteLine("PASS Favorites traverse SQLite arrival order across duplicate IDs, preserve seek state, and resume automatic audio");
+        Console.WriteLine("PASS Favorites traverse displayed recorder-scoped identities and hand off to all eligible pending audio");
     }
 
     private static async Task FavoritesCompletedAndViewAsync(string path)
@@ -114,7 +114,7 @@ internal static partial class IntelligentLivePlaybackTests
         await live.ResumedQueue.WaitAsync(FavoritesTimeout);
         Check(player.Completed.SequenceEqual(["selected", "completed-shown", "pending-tail"]),
             "Replay only completed Favorites captured in the originating view, even after changing views or eviction.");
-        Check(!await live.IsPendingForTestAsync("completed-shown", ServerB),
+        Check(!await live.IsPendingForTestAsync("completed-shown", ServerB) && !live.Calls.Contains(live.CardForTest("completed-shown", ServerB)),
             "Replaying a completed row must preserve its terminal disposition.");
         Console.WriteLine("PASS Favorites replay captured completed cards with compacted payloads after changing the displayed recorder");
     }
@@ -155,10 +155,10 @@ internal static partial class IntelligentLivePlaybackTests
         await live.AddForTestAsync("unavailable", talkgroup: "1", visible: false);
         await live.StartQueueForTestAsync().WaitAsync(FavoritesTimeout);
 
-        Check(player.Completed.SequenceEqual(["selected-muted", "late", "final"]),
+        Check(player.Started.SequenceEqual(["selected-muted", "late", "final", "unavailable"]) && player.Completed.SequenceEqual(player.Started),
             "Only the explicit selection can bypass filtering. In-order late audio plays once and failed or missing audio cannot stall.");
         Check(!await live.IsPendingForTestAsync("muted") && !await live.IsPendingForTestAsync("disabled") &&
-            await live.IsPendingForTestAsync("unavailable"), "Filtered candidates are skipped. Audio repaired behind the floor stays reviewable.");
+            !await live.IsPendingForTestAsync("unavailable"), "Filtered candidates are skipped. A subsequent audio repair stays eligible.");
         Console.WriteLine("PASS Favorites respect Mute and Disable, bypass unavailable audio, and admit late audio ahead of the cursor");
     }
 
@@ -167,11 +167,13 @@ internal static partial class IntelligentLivePlaybackTests
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"), (ServerA, "2"), (ServerB, "4"));
         await live.AddForTestAsync("now-playing", talkgroup: "1", previouslyPlayed: true);
-        await live.AddForTestAsync("removed", talkgroup: "2");
+        await live.AddForTestAsync("removed", talkgroup: "2", previouslyPlayed: true);
+        await live.MarkCompletedForTestAsync("removed");
         await live.AddForTestAsync("added-completed", talkgroup: "3");
         await live.MarkCompletedForTestAsync("added-completed");
         await live.AddForTestAsync("added-pending", talkgroup: "3");
-        await live.AddForTestAsync("retained", serverId: ServerB, talkgroup: "4");
+        await live.AddForTestAsync("retained", serverId: ServerB, talkgroup: "4", previouslyPlayed: true);
+        await live.MarkCompletedForTestAsync("retained", ServerB);
 
         var entered = LiveHistoryHandoffTests.Signal();
         var finish = LiveHistoryHandoffTests.Signal();
@@ -190,8 +192,8 @@ internal static partial class IntelligentLivePlaybackTests
         finish.SetResult();
         await tap.WaitAsync(FavoritesTimeout);
         await live.ResumedQueue.WaitAsync(FavoritesTimeout);
-        Check(player.Completed.SequenceEqual(["now-playing", "added-pending", "retained"]) &&
-            await live.IsPendingForTestAsync("removed"), "The next boundary must use current membership without adding completed cards from outside the capture.");
+        Check(player.Started.SequenceEqual(["now-playing", "retained", "added-pending"]) && player.Completed.SequenceEqual(player.Started) &&
+            !await live.IsPendingForTestAsync("removed"), "The next boundary must use current membership without adding completed cards from outside the capture.");
         Console.WriteLine("PASS Membership changes affect the next Favorites choice without interrupting the clip or expanding completed replay");
     }
 
@@ -200,7 +202,10 @@ internal static partial class IntelligentLivePlaybackTests
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"));
         foreach (var id in new[] { "playing", "fail", "obsolete", "newest", "tail" })
+        {
             await live.AddForTestAsync(id, talkgroup: "1", previouslyPlayed: true);
+            await live.MarkCompletedForTestAsync(id);
+        }
         var entered = LiveHistoryHandoffTests.Signal();
         var holdCurrent = LiveHistoryHandoffTests.Signal();
         var preparingOld = LiveHistoryHandoffTests.Signal();
@@ -234,7 +239,7 @@ internal static partial class IntelligentLivePlaybackTests
         obsoleteReply.SetResult();
         await Task.WhenAll(original, obsolete, live.ResumedQueue).WaitAsync(FavoritesTimeout);
         Check(player.Started.SequenceEqual(["playing", "newest", "tail"]) && player.Completed.SequenceEqual(["newest", "tail"]),
-            "Only the latest successful selection can replace Favorites playback or move its floor.");
+            "Only the latest successful selection can replace Favorites playback or determine the first native start.");
         Console.WriteLine("PASS Failed and superseded Favorites preparations preserve the right native owner and traversal");
     }
 
@@ -243,18 +248,27 @@ internal static partial class IntelligentLivePlaybackTests
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"));
         await live.AddForTestAsync("selected", talkgroup: "1", previouslyPlayed: true);
-        await live.AddForTestAsync("retired-favorite", talkgroup: "1");
+        await live.AddForTestAsync("retired-favorite", talkgroup: "1", previouslyPlayed: true);
+        await live.MarkCompletedForTestAsync("retired-favorite");
         await live.AddForTestAsync("newest-ordinary", talkgroup: "2");
-        var delayed = live.HoldNextSelection();
-        await live.PressVisibleCardForTestAsync(live.CardForTest("selected")).WaitAsync(FavoritesTimeout);
-        await delayed.Reached.Task.WaitAsync(FavoritesTimeout);
-        var oldTraversal = live.ResumedQueue;
+        var preparing = LiveHistoryHandoffTests.Signal();
+        var release = LiveHistoryHandoffTests.Signal();
+        live.PrepareForTest = async (id, _) =>
+        {
+            if (id == "retired-favorite")
+            {
+                preparing.TrySetResult();
+                await release.Task;
+            }
+        };
+        var oldTraversal = live.PressVisibleCardForTestAsync(live.CardForTest("selected"));
+        await preparing.Task.WaitAsync(FavoritesTimeout);
 
         if (stop)
             await live.StopForTestAsync().WaitAsync(FavoritesTimeout);
         else
             await live.JumpForTestAsync().WaitAsync(FavoritesTimeout);
-        delayed.Return.SetResult();
+        release.SetResult();
         await oldTraversal.WaitAsync(FavoritesTimeout);
         await live.ResumedQueue.WaitAsync(FavoritesTimeout);
         Check(player.Completed.SequenceEqual(stop ? new[] { "selected" } : ["selected", "newest-ordinary"]),
@@ -278,89 +292,60 @@ internal static partial class IntelligentLivePlaybackTests
         await live.SetAudioForTestAsync(false);
         await live.AddForTestAsync("first", talkgroup: "1", previouslyPlayed: true);
         await live.AddForTestAsync("second", talkgroup: "1", previouslyPlayed: true);
-        await live.PressVisibleCardForTestAsync(live.CardForTest("first")).WaitAsync(FavoritesTimeout);
-        Check(player.Completed.SequenceEqual(["first"]) && !live.IsAudioEnabledForTest,
+        var entered = LiveHistoryHandoffTests.Signal();
+        var finish = LiveHistoryHandoffTests.Signal();
+        player.Playing = (id, token) => id == "first" && entered.TrySetResult() ? finish.Task.WaitAsync(token) : Task.CompletedTask;
+        var tap = live.PressVisibleCardForTestAsync(live.CardForTest("first"));
+        await entered.Task.WaitAsync(FavoritesTimeout);
+        await live.PressSystemPauseForTestAsync();
+        await live.PressSystemPlayForTestAsync();
+        finish.SetResult();
+        await tap.WaitAsync(FavoritesTimeout);
+        Check(player.Started.SequenceEqual(["first"]) && player.Completed.SequenceEqual(["first"]) && !live.IsAudioEnabledForTest,
             "Running Favorites with Audio Off must play just the explicit selection.");
         await live.StopForTestAsync();
         await live.PressVisibleCardForTestAsync(live.CardForTest("second")).WaitAsync(FavoritesTimeout);
         Check(player.Completed.SequenceEqual(["first", "second"]) && live.OpenedTransportsForTest == 2 &&
             !live.IsAudioEnabledForTest && !live.AutoPlayForTest, "Stopped Favorites must stay one-shot with both settings and transports unchanged.");
-        Console.WriteLine("PASS Favorites taps stay one-shot with Audio Off or monitoring stopped");
+        Console.WriteLine("PASS Favorites taps stay one-shot with Audio Off, running or stopped");
     }
 
     private static Task FavoritesSourceChangeAsync(string path) => PlaybackTestUiContext.RunAsync(async ui =>
     {
-        await SwitchFavoritesSourceAsync(ui, path, afterSeek: false);
-        await SwitchFavoritesSourceAsync(ui, Path.ChangeExtension(path, "after.db"), afterSeek: true);
-    });
-
-    private static async Task SwitchFavoritesSourceAsync(PlaybackTestUiContext ui, string path, bool afterSeek)
-    {
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"), (ServerB, "2"));
-        // Select Favorites before enabling selected-only playback so setup starts a single queue read.
         live.ChooseLiveAudioSource(LiveAudioSource.Favorites);
-        var initialRead = live.HoldNextSelection();
         live.PlaybackOptionsForTest = Defaults with { SourceMode = LiveAudioSourceMode.SelectedOnly };
-        await initialRead.Reached.Task.WaitAsync(FavoritesTimeout);
-        initialRead.Return.SetResult();
-        await live.ResumedQueue.WaitAsync(FavoritesTimeout);
-        await live.AddForTestAsync("selected", talkgroup: "1", previouslyPlayed: true);
-        await live.AddForTestAsync("old-favorite", serverId: ServerB, talkgroup: "2");
-
-        var entered = LiveHistoryHandoffTests.Signal();
+        await live.WaitForSourceForTestAsync();
+        await live.ResumedQueue;
+        foreach (var (id, recorder, group) in new[] { ("selected", ServerA, "1"), ("above", ServerB, "2") })
+        {
+            await live.AddForTestAsync(id, serverId: recorder, talkgroup: group, previouslyPlayed: true);
+            await live.MarkCompletedForTestAsync(id, recorder);
+        }
+        var preparing = LiveHistoryHandoffTests.Signal();
         var finish = LiveHistoryHandoffTests.Signal();
-        player.Playing = (id, token) =>
+        live.PrepareForTest = async (id, token) =>
         {
-            Check(SynchronizationContext.Current == ui, "Playback must start on the test UI context.");
-            if (id != "selected")
-                return Task.CompletedTask;
-            entered.TrySetResult();
-            return finish.Task.WaitAsync(token);
-        };
-        var card = live.CardForTest("selected");
-        Check(card.LiveArrivalSequence > live.PlaybackFloorForTest, "The selected Favorite must be ahead of the playback floor.");
-        var releaseWriter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var writer = live.HoldJournalForTestAsync(releaseWriter.Task);
-        Task selection;
-        try
-        {
-            selection = live.PressVisibleCardForTestAsync(card);
-            await entered.Task.WaitAsync(FavoritesTimeout);
-            if (afterSeek)
+            if (id == "above")
             {
-                releaseWriter.SetResult(true);
-                await ui.WaitForStateAsync(() => live.PlaybackFloorForTest == card.LiveArrivalSequence, FavoritesTimeout);
+                preparing.TrySetResult();
+                await finish.Task.WaitAsync(token);
             }
-
-            Check(SynchronizationContext.Current == ui && live.ManualNativeRequestActiveForTest && player.Completed.IsEmpty,
-                "The source switch must run on the UI context while the selected manual request owns native playback.");
-            Check((live.PlaybackFloorForTest == card.LiveArrivalSequence) == afterSeek,
-                "The Favorites seek must be on the intended side of validation when the source changes.");
-            live.ChooseLiveAudioSource(LiveAudioSource.Recorder(ServerB));
-            Check(!selection.IsCompleted && player.Started.SequenceEqual(["selected"]),
-                "An audio-source change must allow the current native recording to finish.");
-        }
-        finally
-        {
-            releaseWriter.TrySetResult(true);
-            finish.TrySetResult();
-        }
-        await writer.WaitAsync(FavoritesTimeout);
-        await selection.WaitAsync(FavoritesTimeout);
-        Check(await live.WaitForSourceForTestAsync().WaitAsync(FavoritesTimeout),
-            "Recorder B must become the effective automatic source.");
-        await live.ResumedQueue.WaitAsync(FavoritesTimeout);
-        Check((live.PlaybackFloorForTest == card.LiveArrivalSequence) == afterSeek,
-            "A seek retired before validation must never publish its playback floor.");
+        };
+        var floor = live.PlaybackFloorForTest;
+        var selection = live.PressVisibleCardForTestAsync(live.CardForTest("selected"));
+        await preparing.Task.WaitAsync(FavoritesTimeout);
+        live.ChooseLiveAudioSource(LiveAudioSource.Recorder(ServerB));
+        await live.WaitForSourceForTestAsync();
         await live.AddForTestAsync("new-source", serverId: ServerB, talkgroup: "3");
-        await live.StartQueueForTestAsync().WaitAsync(FavoritesTimeout);
-        Check(player.Completed.SequenceEqual(["selected", "new-source"]) && live.OpenedTransportsForTest == 2,
-            "The previous Favorites traversal must stay retired after the new automatic-source boundary.");
-        Check(player.Started.SequenceEqual(["selected", "new-source"]),
-            "The retired Favorite must never start, even if its playback would later be canceled.");
-        Console.WriteLine(afterSeek
-            ? "PASS Switching after Favorites seek validation preserves manual playback and retires the old source"
-            : "PASS Switching before Favorites seek validation preserves manual playback and retires the old source");
-    }
+        Check(player.Started.SequenceEqual(["selected"]) && !selection.IsCompleted,
+            "Changing the automatic source must preserve manual ownership during successor preparation.");
+        finish.SetResult();
+        await selection.WaitAsync(FavoritesTimeout);
+        await live.ResumedQueue.WaitAsync(FavoritesTimeout);
+        Check(player.Started.SequenceEqual(["selected", "above", "new-source"]) && live.PlaybackFloorForTest == floor,
+            "The captured pass must finish before the new automatic source is heard.");
+        Console.WriteLine("PASS Automatic source changes preserve the manual cursor through preparation");
+    });
 }

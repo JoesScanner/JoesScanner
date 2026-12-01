@@ -8,7 +8,6 @@ public partial class MainViewModel
     private readonly LivePlaybackScheduler _scheduler;
     private readonly LiveBacklogGuard _backlog = new();
     private LivePlaybackPreferences _livePlaybackPreferences = LivePlaybackPreferences.Read();
-    private Guid? _visibleLiveServer;
     private int _readyWaiting;
     private int _readyCountRevision;
     private bool _refreshingReadyCount;
@@ -19,12 +18,6 @@ public partial class MainViewModel
     public int CallsWaiting => _readyWaiting;
     public bool HasBacklogWarning => _backlog.WarningActive;
     public string BacklogWarningText => $"Playback backlog · {_readyWaiting} ready";
-
-    internal void SetVisibleLiveView(Guid? serverId, Func<CallItem, bool>? favorites = null)
-    {
-        _visibleLiveServer = serverId;
-        _visibleFavoriteFilter = favorites;
-    }
 
     internal void ApplyLivePlaybackOptions(LivePlaybackPreferences options)
     {
@@ -46,17 +39,17 @@ public partial class MainViewModel
     }
 
     private async Task<(CallItem Call, LivePlaybackScheduler.Choice Choice)?> GetNextDurableCallAsync(
-        CancellationToken token, int version, ManualLiveTraversal? traversal)
+        CancellationToken token, int version)
     {
         await _pendingFilterProcessing.WaitAsync(token);
         var sourceRevision = _automaticAudioRevision;
-        var next = await ReadNextLiveRecordingAsync(token, traversal);
+        var next = await _scheduler.SelectAsync(_durableQueue, AutomaticQueueScopes(), LocalRecoveryFloor,
+            _livePlaybackPreferences, token, automatic: _automaticAudioFilter);
         if (version != _queuePlaybackVersion || token.IsCancellationRequested || _playbackRequests.HasManualSelection ||
             sourceRevision != _automaticAudioRevision || next == null || !IsCurrentLiveScope(next.Row.Scope))
             return null;
 
-        var card = ResolveLivePlaybackCard(next, traversal);
-        card.IsCompletedReplay = next.Row.Row.IsCompletedReplay;
+        var card = ResolveDurableCard(next.Row.Scope, next.Row.Row);
         return (card, next.Choice);
     }
 

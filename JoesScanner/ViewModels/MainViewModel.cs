@@ -343,7 +343,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             // System media controls (Bluetooth, lock screen, notification actions).
             _playbackOwnership.LiveTransport = LiveTransport;
             _playbackOwnership.LivePaused = () => (IsRunning || IsStandaloneLivePlayback) && _livePause.IsPaused;
-            _playbackOwnership.LiveOffersPause = () => IsStandaloneLivePlayback ? !StandaloneOffersPlay :
+            _playbackOwnership.LiveOffersPause = () => HasManualLivePlayer ? !ManualOffersPlay :
                 IsRunning && AudioEnabled && !_livePause.IsPaused && !IsMobilePlaybackPaused;
             _systemMediaService.SetHandlers(
                 onPlay: SystemPlayAsync,
@@ -652,7 +652,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
 
         // Icon for the premium media play/stop button.
         // Shows play when disconnected, stop when connected.
-        private bool OffersLivePlay => IsStandaloneLivePlayback ? StandaloneOffersPlay :
+        private bool OffersLivePlay => HasManualLivePlayer ? ManualOffersPlay :
             _monitoring.Current == null || _livePause.IsPaused || ShowPausedPlaybackActions || !AudioEnabled;
         public string MediaPlayStopIcon => OffersLivePlay ? "mc_play.png" : "mc_pause.png";
         public string MediaPlayStopDescription => OffersLivePlay ? "Play" : "Pause";
@@ -1658,7 +1658,7 @@ private static string SpeedStepToLabel(double step)
 
             if (outcome.AdvancesQueue())
             {
-                if (outcome == PlaybackOutcome.Skipped && ScopeOf(item) is { } durable &&
+                if (!request.IsManual && outcome == PlaybackOutcome.Skipped && ScopeOf(item) is { } durable &&
                     TryGetDurableRecording(item, durable, out var id))
                     await _durableQueue.MarkAsync(durable, id, outcome, token);
                 CompleteQueuedCall(item);
@@ -1666,7 +1666,7 @@ private static string SpeedStepToLabel(double step)
             }
             else if (outcome == PlaybackOutcome.Failed && !request.IsManual)
             {
-                if (item.IsCompletedReplay || ScopeOf(item) is not { } failedScope ||
+                if (ScopeOf(item) is not { } failedScope ||
                     !TryGetDurableRecording(item, failedScope, out var failedId))
                     return PlaybackOutcome.Withheld;
 
@@ -1721,10 +1721,12 @@ private static string SpeedStepToLabel(double step)
                 var audio = preparedAudio ?? acquired ?? throw new RecordingAudioUnavailableException();
                 if (!request.IsManual && ScopeOf(item) == null)
                     return;
+                if (request.IsManual && _manualLiveTraversal != null)
+                    await WaitForManualPlaybackAsync(token);
                 using var authorization = ProtectLiveRecording(item, token);
                 if (authorization != null) completion.ValidateGrant = authorization.Validate;
                 completion.ValidateAccess(token);
-                if (!request.IsManual && !item.IsCompletedReplay && ScopeOf(item) is { } pending &&
+                if (!request.IsManual && ScopeOf(item) is { } pending &&
                     TryGetDurableRecording(item, pending, out var id))
                     await _durableQueue.MarkPlayingAsync(pending, id, token);
 

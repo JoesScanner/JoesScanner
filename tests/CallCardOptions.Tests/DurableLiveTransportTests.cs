@@ -43,13 +43,13 @@ internal static class DurableLiveTransportTests
         var previous = await queue.FindTransportTargetAsync(run, 0, anchor, older: true, default);
         var next = await queue.FindTransportTargetAsync(run, 0, anchor, older: false, default);
         Check(previous is { Id: "0100", Snapshot.AudioUrl: null } && next?.Id == "0102",
-            "Previous and Next must follow arrival order and keep a missing-audio target.");
+            "Journal neighbors must follow arrival order and keep a missing-audio target.");
         Check(await queue.FindTransportTargetAsync(run, 0, await Sequence("0000"), older: true, default) == null &&
             await queue.FindTransportTargetAsync(run, 0, await Sequence("0499"), older: false, default) == null,
             "Transport must stop at the ends of the available recordings.");
         Check(await queue.HasNewerPendingAsync(run, 0, anchor, default),
             "Offscreen recovery must still see newer pending recordings for catch-up speed.");
-        Console.WriteLine("PASS Offscreen Previous and Next, missing audio, edges, and deterministic same-time ordering");
+        Console.WriteLine("PASS Offscreen journal neighbors, missing audio, edges, and deterministic same-time ordering");
 
         using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = paths.DbPath }.ToString()))
         {
@@ -65,7 +65,7 @@ internal static class DurableLiveTransportTests
                 Check(plan.Any(step => step.Contains("live_queue_transport_arrival", StringComparison.Ordinal) &&
                         step.Contains("arrival_sequence", StringComparison.Ordinal)) &&
                     !plan.Any(step => step.Contains("TEMP B-TREE", StringComparison.Ordinal)),
-                    "Previous and Next must seek within the scoped arrival index without temporary sorting.");
+                    "Journal neighbor queries must seek within the scoped arrival index without temporary sorting.");
             }
         }
         Check(await queue.GetArrivalSequenceAsync(run, "0100-missing", default) == null &&

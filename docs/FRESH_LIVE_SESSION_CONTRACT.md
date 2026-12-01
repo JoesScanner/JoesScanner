@@ -2,14 +2,16 @@
 
 Phase 1 contract for the existing single-recorder app. It covers blueprint §3–4, §8, and acceptance scenarios SES-01–06, MAN-04, MOB-04, and UI-05. Later work can apply the same session boundaries across multiple connections.
 
+Current playback and review ordering is defined in [Playback ordering and ownership](PLAYBACK_BEHAVIOR.md).
+
 ## Independent state
 
 | State | Contract |
 | --- | --- |
 | Connection intent | At process launch, the saved AutoPlay preference authorizes automatic connection to an eligible configured recorder. At runtime, user Play authorizes connection and user Stop withdraws it for that process. User Play and Stop leave the saved preference intact. |
 | Listening session | Stopped has no active scanner transport or retry work. Starting can be an internal transition with a cancellable generation. Running has a current generation and may wait quietly for new calls. Connection failure and silence are separate from the user's Stop intent. |
-| Automatic audio | A Running session can continuously play eligible new Live calls when Audio is enabled and Live holds playback ownership. The automatic queue can wait for work without stopping monitoring. Audio Off keeps monitoring and card ingestion active. |
-| Playback ownership | One native owner at a time. Live automatic playback and explicit Live selections share this owner. History takes exclusive ownership while open. An explicit stopped selection can acquire ownership for a single clip. |
+| Automatic audio | A Running session can continuously play eligible new Live calls when Audio is enabled and Live holds playback ownership. The automatic queue can wait for work without stopping monitoring. Audio Off keeps monitoring and recording admission active. |
+| Playback ownership | One native owner at a time. Live automatic playback and explicit Live selections share this owner. History takes exclusive ownership while open. An explicit stopped selection can acquire a manual review request. |
 | Visible Live cards | The display starts empty on a new process, retains review cards and transcriptions on Stop, and clears them when a new listening session begins. Queue retirement and playback ownership changes do not erase cards. |
 
 ## Transitions
@@ -22,7 +24,7 @@ Phase 1 contract for the existing single-recorder app. It covers blueprint §3�
 | Explicit Stop | Retire the generation immediately and cancel its startup, connection, retries, and preloads. Late completion of cleanup does not affect a replacement run. Repeated Stop does not create another teardown. | Cancel Live audio and clear pending automatic traversal. Keep the visible cards and their text for review. |
 | Stop then Play | Admit a new generation and set its Live edge before exposing automatic playback. | Clear prior Live cards once as the new session starts. Earlier queued calls, late updates, and old playback positions stay out of automatic traversal. |
 | Process restart | Apply the launch rule for the saved AutoPlay setting, including after a crash or while an old clip was active. Keep saved settings, server configuration, and credentials. | Start with an empty Live list and fresh playback boundary. Retained recording identities or transport recovery checkpoints do not authorize old playback. |
-| Tap a visible call while Stopped | Remain Stopped. An explicit recording acquisition may fetch that clip if authorized. It does not start scanner listening or retries. | Play just the chosen recording and end without advancing. The tap leaves AutoPlay and the global Audio setting intact. |
+| Tap a visible call while Stopped | Remain Stopped. An explicit recording acquisition may fetch that clip if authorized. It does not start scanner listening or retries. | With Audio On, play upward through the captured cards. With Audio Off, play just the chosen recording. The tap leaves AutoPlay and the global Audio setting intact. |
 | Open History and return | Opening and closing History preserve the live generation if it remains Running. A Stopped session stays Stopped, including if Stop occurred while History was open. | History owns audio exclusively while open. On return to a Running session, fence playback at the current Live edge and exclude pending calls through that boundary, including the interrupted Live clip and calls observed during History. Keep the Live review cards. |
 
 ## Generation and Live edge

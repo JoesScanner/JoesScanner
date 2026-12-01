@@ -575,8 +575,8 @@ private void OnAlertDismissInvoked(object? sender, EventArgs e)
             {
                 if (_viewModel.PlayAudioCommand?.CanExecute(call) == true)
                 {
-                    if (!_favoritesLive && _liveDisplay.Separate)
-                        _viewModel.SetVisibleLiveView(call.ServerId);
+                    if (!_favoritesLive && _liveDisplay.Separate && call.ServerId is { } id)
+                        _viewModel.SetVisibleLiveView(_liveDisplay.ForServer(id), id);
                     _viewModel.PlayAudioCommand.Execute(call);
                 }
             }

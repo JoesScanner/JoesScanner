@@ -133,12 +133,22 @@ internal static partial class MobileRecoveryTests
 
     internal static async Task HistorySnapshotPaging()
     {
+        var second = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+        Check(CallStreamService.TryParseTimestampUtc(null, "1800000000.0000001") == second.AddTicks(1) &&
+            CallStreamService.TryParseTimestampUtc(second.AddTicks(9).ToString("O"), "1800000000") == second.AddTicks(9) &&
+            CallStreamService.TryParseTimestampUtc(second.AddTicks(1234567).ToString("O"), "1800000000.123") == second.AddTicks(1234567) &&
+            CallStreamService.TryParseTimestampUtc(second.AddTicks(1239999).ToString("O"), "1800000000.1230") == second.AddTicks(1230000) &&
+            CallStreamService.TryParseTimestampUtc(null, "1800000000") == second &&
+            CallStreamService.TryParseTimestampUtc(second.AddSeconds(5).ToString("O"), "1800000000") == second,
+            "History must retain genuine fractional Unix or ISO time, and preserve the supplied whole second otherwise.");
         using var fixture = new Fixture();
         var clock = new FixedClock(Now);
         var recorder = new HistoryRecorder(Guid.NewGuid(), "https://archive.example");
         var archive = Enumerable.Range(1, 357).Reverse()
             .Select(index => ($"row_{index}", Now.AddSeconds(index / 3 - 500))).ToList();
-        var expected = archive.Select(row => row.Item1).ToArray();
+        string[] ExpectedPage(int offset, int count) => Enumerable.Range(1, 357).Reverse().Skip(offset).Take(count)
+            .OrderByDescending(i => i / 3).ThenByDescending(i => $"row_{i}", StringComparer.Ordinal)
+            .Select(i => $"row_{i}").ToArray();
         archive.Insert(197, archive[196]);
         var requests = new List<HistoryRequest>();
         using var http = new HttpClient(new AsyncStubHandler(async (request, token) =>
@@ -153,15 +163,15 @@ internal static partial class MobileRecoveryTests
             new ScriptSubscription(false, null), http, clock);
 
         var initial = await history.SearchAsync(recorder, SiteFilter(recorder), ArchiveDates());
-        Check(initial.HasMore && initial.Calls.Select(call => call.BackendId).SequenceEqual(expected.Take(250)) &&
+        Check(initial.HasMore && initial.Calls.Select(call => call.BackendId).SequenceEqual(ExpectedPage(0, 250)) &&
             requests.Take(2).Select(page => (page.Offset, page.Length)).SequenceEqual([(0, 200), (199, 52)]),
             "The first 250 distinct calls must fill across the native 200-record limit and a duplicate.");
         archive.Insert(0, ("incoming", Now));
         clock.UtcNow = Now.AddMinutes(5);
         var more = await history.LoadMoreAsync(initial);
         var last = await history.LoadMoreAsync(more);
-        Check(more.HasMore && more.Calls.Select(call => call.BackendId).SequenceEqual(expected.Skip(250).Take(100)) &&
-            !last.HasMore && last.Calls.Select(call => call.BackendId).SequenceEqual(expected.Skip(350)) &&
+        Check(more.HasMore && more.Calls.Select(call => call.BackendId).SequenceEqual(ExpectedPage(250, 100)) &&
+            !last.HasMore && last.Calls.Select(call => call.BackendId).SequenceEqual(ExpectedPage(350, 100)) &&
             requests.All(page => page.Length <= 200 && page.Until == Now && page.From == requests[0].From),
             "Loading 100 older calls and the final partial page must reuse the snapshot without gaps or duplicates.");
 

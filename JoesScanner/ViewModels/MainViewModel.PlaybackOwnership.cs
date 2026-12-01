@@ -5,19 +5,45 @@ namespace JoesScanner.ViewModels
 {
     public partial class MainViewModel
     {
-        private sealed class ManualLiveTraversal(long session, Guid? serverId, bool favoritesOnly, CallItem[] visibleReplays)
+        // Capture on the UI dispatcher at the tap, before preparation can yield.
+        // Retain each card for compacted recordings and freeze its account/recorder identity.
+        private sealed class ManualLiveTraversal(IReadOnlyList<CallItem> projection, CallItem selected, Func<CallItem, bool>? favorite)
         {
-            internal long Session { get; } = session;
-            internal long Position { get; set; }
-            internal Guid? ServerId { get; } = serverId;
-            internal bool FavoritesOnly { get; } = favoritesOnly;
-            internal CallItem[] VisibleReplays { get; } = visibleReplays;
+            private readonly (RecordingIdentity? Identity, CallItem Card)[] _sequence = Capture(projection, selected);
+            private int _cursor;
 
-            internal CallItem? FindReplay(long sequence) => VisibleReplays.FirstOrDefault(card => card.LiveArrivalSequence == sequence);
+            private static (RecordingIdentity?, CallItem)[] Capture(IReadOnlyList<CallItem> cards, CallItem selected)
+            {
+                var sequence = new List<(RecordingIdentity?, CallItem)>();
+                var index = IndexOfCard(cards, selected);
+                // An address alert or a retained active pin can be outside this projection.
+                if (index < 0)
+                    return [(RecordingIdentity.From(selected), selected)];
+                for (var i = index; i >= 0; i--)
+                    sequence.Add((RecordingIdentity.From(cards[i]), cards[i]));
+                return sequence.ToArray();
+            }
+
+            internal CallItem Current => _sequence[_cursor].Card;
+            internal bool IsEligibleIdentity => _sequence[_cursor].Identity is { } captured && RecordingIdentity.From(Current) == captured &&
+                (favorite?.Invoke(Current) ?? true);
+            internal bool IsFirst => _cursor == 0;
+            internal bool HasNext => _cursor + 1 < _sequence.Length;
+            internal void Advance() => _cursor++;
         }
 
         private ManualLiveTraversal? _manualLiveTraversal;
+        internal Guid? VisibleLiveRecorderId { get; private set; }
+        private IReadOnlyList<CallItem>? _visibleLiveCards;
         private Func<CallItem, bool>? _visibleFavoriteFilter;
+
+        internal void SetVisibleLiveView(IReadOnlyList<CallItem> cards, Guid? recorder = null, Func<CallItem, bool>? favorites = null)
+        {
+            VisibleLiveRecorderId = recorder;
+            _visibleLiveCards = cards;
+            _visibleFavoriteFilter = favorites;
+        }
+
         private Task<long?>? _liveEdgeBoundary;
         private long _livePlaybackFloor;
         private readonly LiveAudioPreloader _automaticPreloads = new();
@@ -134,6 +160,7 @@ namespace JoesScanner.ViewModels
             _isQueuePlaybackRunning = false;
             _playbackRequests.RetireCurrent();
             _transportLookups.RetireCurrent();
+            _manualLiveTraversal = null;
             _manualPlaybackTarget = null;
 
             ClearPlayingSelection();
@@ -142,7 +169,7 @@ namespace JoesScanner.ViewModels
         private void RequestQueueForLiveArrival(string reason)
         {
             RequestReadyCount();
-            if (!AudioEnabled || _playbackOwnership.Live == null)
+            if (!AudioEnabled || _playbackOwnership.Live == null || _playbackRequests.HasManualSelection)
                 return;
             _automaticPreloads.Wake();
             if (_isQueuePlaybackRunning)
@@ -156,7 +183,7 @@ namespace JoesScanner.ViewModels
 
         private async Task EnsureQueuePlaybackAsync(PlaybackOwnership.Lease live)
         {
-            if (_isQueuePlaybackRunning || _playbackRequests.HasManualSelection)
+            if (_isQueuePlaybackRunning || _playbackRequests.HasManualSelection || _transportLookups.HasManualSelection)
                 return;
 
             var run = _monitoring.Current;
@@ -185,24 +212,19 @@ namespace JoesScanner.ViewModels
                     if (!await WaitForAutomaticAudioSourceAsync(token))
                         break;
                     var sourceRevision = _automaticAudioRevision;
-                    var traversal = _manualLiveTraversal is { } selected && selected.Session == run!.Id ? selected : null;
                     var beforeRead = _queueWake.BeforeRead();
-                    if (traversal == null)
-                    {
-                        await ApplyVerifiedPlaybackLagAsync(token);
-                        if (_retryPlaybackCall != null)
-                            break;
-                        if (sourceRevision == _automaticAudioRevision && OwnsSelection() && AudioEnabled &&
-                            !IsLiveInterruptionBlockingPlayback &&
-                            await TryAutomaticBacklogJumpAsync(run!, live, version, token))
-                            continue;
-                    }
+                    await ApplyVerifiedPlaybackLagAsync(token);
+                    if (_retryPlaybackCall != null)
+                        break;
+                    if (sourceRevision == _automaticAudioRevision && OwnsSelection() && AudioEnabled &&
+                        !IsLiveInterruptionBlockingPlayback && await TryAutomaticBacklogJumpAsync(run!, live, version, token))
+                        continue;
                     if (sourceRevision != _automaticAudioRevision)
                         continue;
                     if (!OwnsSelection() || !AudioEnabled || IsLiveInterruptionBlockingPlayback)
                         break;
 
-                    var selectedCall = await GetNextDurableCallAsync(token, version, traversal);
+                    var selectedCall = await GetNextDurableCallAsync(token, version);
                     if (sourceRevision != _automaticAudioRevision)
                         continue;
                     if (!OwnsSelection() || !AudioEnabled || IsLiveInterruptionBlockingPlayback)
@@ -211,54 +233,22 @@ namespace JoesScanner.ViewModels
                     {
                         if (ShouldRecheck(beforeRead))
                             continue;
-                        if (traversal != null)
-                        {
-                            if (traversal.FavoritesOnly)
-                            {
-                                // Keep bypassed calls in SQLite. Resume automatic playback
-                                // beyond this pass instead of replaying intervening ordinary calls.
-                                using var finish = _playbackRequests.Begin(manual: false, token);
-                                try
-                                {
-                                    await _durableQueue.AdvancePlaybackFloorAsync(LiveQueueScopes(), traversal.Position + 1, finish.Token);
-                                }
-                                catch (OperationCanceledException) when (finish.Token.IsCancellationRequested) { }
-                                if (!OwnsSelection())
-                                    break;
-                                if (!finish.CanContinue || sourceRevision != _automaticAudioRevision || ShouldRecheck(beforeRead))
-                                    continue;
-                            }
-                            _manualLiveTraversal = null;
-                            _scheduler.Reset();
-                            continue;
-                        }
                         break;
                     }
 
                     var (next, choice) = selectedAtBoundary;
                     UpdateQueueDerivedState();
+                    if (!OwnsSelection()) break;
 
                     using var request = _playbackRequests.Begin(manual: false, live.Token);
-                    var outcome = await PlayAudioAsync(next, request, forecastFrom: traversal == null ? choice : null);
+                    var outcome = await PlayAudioAsync(next, request, forecastFrom: choice);
                     hadFailure = outcome == PlaybackOutcome.Failed;
                     if (sourceRevision != _automaticAudioRevision)
-                    {
-                        if (traversal != null && ReferenceEquals(_manualLiveTraversal, traversal) &&
-                            (outcome.AdvancesQueue() || outcome == PlaybackOutcome.Withheld) &&
-                            next.LiveArrivalSequence is { } position)
-                            traversal.Position = position;
                         continue;
-                    }
-                    if (request.CanContinue)
-                    {
-                        if (traversal == null && outcome == PlaybackOutcome.Completed)
-                            _scheduler.Complete(choice);
-                        if (traversal != null && next.LiveArrivalSequence is { } sequence &&
-                            (outcome.AdvancesQueue() || outcome == PlaybackOutcome.Withheld))
-                            traversal.Position = sequence;
-                        if (outcome == PlaybackOutcome.Withheld)
-                            continue;
-                    }
+                    if (request.CanContinue && outcome == PlaybackOutcome.Completed)
+                        _scheduler.Complete(choice);
+                    if (request.CanContinue && outcome == PlaybackOutcome.Withheld)
+                        continue;
 
                     if (!outcome.AdvancesQueue() || !AudioEnabled || !IsRunning || !request.CanContinue)
                     {
@@ -292,7 +282,7 @@ namespace JoesScanner.ViewModels
 
             bool OwnsSelection() =>
                 version == _queuePlaybackVersion && _playbackOwnership.IsCurrent(live) &&
-                _monitoring.CanRecover(run) && !_playbackRequests.HasManualSelection;
+                _monitoring.CanRecover(run) && !_playbackRequests.HasManualSelection && !_transportLookups.HasManualSelection;
 
             bool ShouldRecheck(long beforeRead) =>
                 OwnsSelection() && AudioEnabled && _retryPlaybackCall == null && _queueWake.ChangedSince(beforeRead);
@@ -335,10 +325,7 @@ namespace JoesScanner.ViewModels
             var favoriteFilter = _visibleFavoriteFilter;
             if (favoriteFilter != null && !favoriteFilter(item))
                 return;
-            var server = favoriteFilter == null && _visibleLiveServer.HasValue ? item.ServerId ?? _visibleLiveServer : null;
-            var visibleReplays = Calls.Where(card => (server == null || card.ServerId == server) &&
-                (favoriteFilter?.Invoke(card) ?? true) && card.LiveArrivalSequence.HasValue &&
-                !string.IsNullOrWhiteSpace(card.AudioUrl) && !IsFilteredForPlayback(card)).ToArray();
+            var traversal = new ManualLiveTraversal(_visibleLiveCards ?? Calls, item, favoriteFilter);
 
             RetirePlaybackLag();
             _backlog.CancelPendingJump();
@@ -350,7 +337,7 @@ namespace JoesScanner.ViewModels
             {
                 prepared = await PrepareManualAudioAsync(item, token);
                 if (!preparation.CanContinue || !_playbackOwnership.IsCurrent(live) || _monitoring.Current != run ||
-                    favoriteFilter != null && !favoriteFilter(item))
+                    !traversal.IsEligibleIdentity)
                     return;
                 if (pinnedAttempt != null &&
                     (!ReferenceEquals(_activeLiveAttempt, pinnedAttempt) || !IsSelectableActivePin(item))) return;
@@ -365,54 +352,50 @@ namespace JoesScanner.ViewModels
                     return;
                 _livePause.Set(false);
                 NotifyPlaybackResumeState();
-                _manualPlaybackTarget = item;
-                var traversal = AudioEnabled && _monitoring.CanRecover(run)
-                    ? new ManualLiveTraversal(run!.Id, server, favoriteFilter != null, visibleReplays) : null;
-                // The first Favorite's catch-up rate can use its captured scope
-                // while the durable seek is still being saved.
-                _manualLiveTraversal = traversal?.FavoritesOnly == true ? traversal : null;
-                _scheduler.Reset();
+                var continuous = AudioEnabled;
+                _manualLiveTraversal = traversal;
+                if (continuous && _monitoring.CanRecover(run))
+                    _userRunShouldDriveQueue = true;
                 ClearPlayingSelection();
 #if ANDROID
                 using var androidPlayback = run == null ? SystemMediaService.BeginAndroidStandalonePlayback() : null;
 #endif
                 try
                 {
-                    var seek = traversal != null
-                        ? EstablishManualTraversalAsync(traversal, ScopeOf(item), item, request)
-                        : Task.FromResult(false);
+                    await PlayCapturedCardAsync(traversal, request, prepared);
+                    prepared.Dispose();
+                    prepared = null;
 
-                    item.IsCompletedReplay = false;
-                    PlaybackOutcome outcome;
-                    try { outcome = await PlayAudioAsync(item, request, allowFilteredPlayback: true, preparedAudio: prepared); }
-                    finally { await seek; }
-                    if (!request.CanContinue || !outcome.AdvancesQueue() || !AudioEnabled || !_monitoring.CanRecover(run))
-                        return;
-
-                    if (traversal != null && ReferenceEquals(_manualLiveTraversal, traversal))
+                    while (continuous && traversal.HasNext && request.CanContinue && AudioEnabled &&
+                        (run == null || _monitoring.CanRecover(run)))
                     {
-                        if (seek.Result && item.LiveArrivalSequence is { } sequence)
-                            traversal.Position = sequence;
-                        else
-                            _manualLiveTraversal = null;
+                        await WaitForManualPlaybackAsync(request.Token);
+                        traversal.Advance();
+                        // Stopped review uses the usual recording-access checks. During
+                        // monitoring, a retired recorder cannot supply a successor.
+                        if (run == null || ScopeOf(traversal.Current) != null)
+                            await PlayCapturedCardAsync(traversal, request);
                     }
-                    _userRunShouldDriveQueue = true;
-                    _lastPlayedCall = item;
-                    UpdateQueueDerivedState();
-                    LastQueueEvent = "Selected call finished; continuing toward Live";
-                    _manualPlaybackTarget = null;
-                    request.Dispose();
-                    _ = RequestQueuePlaybackAsync("TappedCallFinished", true);
+
+                    // If the final native end coincides with a pause or interruption,
+                    // retain the handoff until the pending queue can actually run.
+                    if (request.CanContinue && AudioEnabled && _monitoring.CanRecover(run))
+                        await WaitForManualPlaybackAsync(request.Token);
                 }
-                catch (OperationCanceledException ex) when (LivePlaybackRequests.IsExpectedCancellation(ex, request.Token)) { }
-                catch (Exception ex) { ReportPlaybackFailure(ex, request); }
+                catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
                 finally
                 {
                     if (request.IsCurrent)
                     {
+                        var resume = request.CanContinue && AudioEnabled && _monitoring.CanRecover(run) &&
+                            (continuous || _userRunShouldDriveQueue || _settingsService.AutoPlay);
                         _manualPlaybackTarget = null;
-                        if (traversal?.FavoritesOnly == true && ReferenceEquals(_manualLiveTraversal, traversal))
-                            _manualLiveTraversal = null;
+                        _manualLiveTraversal = null;
+                        request.Dispose();
+                        NotifyPlaybackResumeState();
+                        UpdateQueueDerivedState();
+                        if (resume)
+                            _ = RequestQueuePlaybackAsync("TappedCallFinished", true);
                     }
                 }
             }
@@ -429,62 +412,35 @@ namespace JoesScanner.ViewModels
             }
         }
 
-        private async Task<bool> EstablishManualTraversalAsync(ManualLiveTraversal traversal,
-            DurableLiveQueue.Run? durable, CallItem item, LivePlaybackRequests.Request request)
+        private async Task PlayCapturedCardAsync(ManualLiveTraversal traversal, LivePlaybackRequests.Request request,
+            PlaybackAudioLease? prepared = null)
         {
-            var token = request.Token;
-            var sourceGeneration = _audioSourceGeneration;
-            var position = item.LiveArrivalSequence;
-            if (durable != null && TryGetDurableRecording(item, durable, out var id))
+            var card = traversal.Current;
+            if (!traversal.IsEligibleIdentity || IsFilteredForPlayback(card, allowFilteredPlayback: traversal.IsFirst))
+                return;
+            _manualPlaybackTarget = card;
+            try
             {
-                position ??= await _durableQueue.GetArrivalSequenceAsync(durable, id, token);
-                var scopes = TraversalScopes(traversal);
-                if (position == null || !await _durableQueue.SetPlaybackFloorAsync(scopes, durable,
-                        LocalRecoveryFloor(durable), position.Value, token))
-                    return false;
+                await PlayAudioAsync(card, request, allowFilteredPlayback: traversal.IsFirst, preparedAudio: prepared);
             }
-            if (position is not { } sequence || !request.CanContinue || sourceGeneration != _audioSourceGeneration)
-                return false;
-
-            item.LiveArrivalSequence = sequence;
-            _liveEdgeBoundary = null;
-            if (traversal.ServerId == null)
-                _livePlaybackFloor = sequence;
-            _userRunShouldDriveQueue = true;
-            traversal.Position = sequence - 1;
-            _manualLiveTraversal = traversal;
-            return true;
+            catch (Exception ex) when (request.CanContinue)
+            {
+                // Failure acquiring one recorder's credentials or audio leaves the next entry eligible.
+                ReportPlaybackFailure(ex, request);
+            }
         }
 
-        private DurableLiveQueue.Run[] TraversalScopes(ManualLiveTraversal traversal) =>
-            LiveQueueScopes().Where(scope => traversal.ServerId == null || scope.ServerId == traversal.ServerId).ToArray();
-
-        private Task<LivePlaybackScheduler.Scheduled?> ReadNextLiveRecordingAsync(CancellationToken token,
-            ManualLiveTraversal? traversal, long? after = null)
+        private async Task WaitForManualPlaybackAsync(CancellationToken token)
         {
-            if (traversal == null)
-                return _scheduler.SelectAsync(_durableQueue, AutomaticQueueScopes(), LocalRecoveryFloor,
-                    _livePlaybackPreferences, token, automatic: _automaticAudioFilter);
-
-            var position = after ?? traversal.Position;
-            var membership = traversal.FavoritesOnly ? ReadFavoriteAudioMembership() : null;
-            var candidates = traversal.VisibleReplays.Where(card => card.LiveArrivalSequence > position);
-            if (membership != null)
-                candidates = candidates.Where(card => card.ServerId is { } id &&
-                    FavoriteTalkgroupIdentity.From(card.CardMetadata) is { } identity && membership.Contains((id, identity)) &&
-                    !IsFilteredForPlayback(card));
-            var replays = candidates.Select(card => card.LiveArrivalSequence!.Value).Distinct().ToArray();
-            // Completed payloads may already be compacted. The capture supplies
-            // their identity, while the journal matches membership for pending rows.
-            var filter = membership == null ? null : new LiveAutomaticAudioFilter(
-                FavoriteEdges: membership.ToDictionary(identity => identity, _ => 0L));
-            return _scheduler.SelectAsync(_durableQueue, TraversalScopes(traversal), LocalRecoveryFloor,
-                _livePlaybackPreferences, token, position, replays, filter);
+            do
+            {
+                await _livePause.WaitAsync(token);
+                if (_interruption is { } episode)
+                    await episode.WaitForUnblockedAsync(token);
+                token.ThrowIfCancellationRequested();
+            }
+            while (_livePause.IsPaused || _interruption?.IsInterrupted == true);
         }
-
-        private CallItem ResolveLivePlaybackCard(LivePlaybackScheduler.Scheduled next, ManualLiveTraversal? traversal) =>
-            ResolveDurableCard(next.Row.Scope, next.Row.Row, next.Row.Row.IsCompletedReplay && traversal?.FavoritesOnly == true
-                ? traversal.FindReplay(next.Row.Row.ArrivalSequence) : null);
 
         private async Task JumpToLiveAsync()
         {
@@ -555,7 +511,6 @@ namespace JoesScanner.ViewModels
                     // future Live arrivals, even if its explicit replay fails.
                     resumeOnExit = !playTarget || row.Snapshot == null;
                     newest = ResolveDurableCard(durable, row);
-                    newest.IsCompletedReplay = false;
                     _manualPlaybackTarget = newest;
                     if (playTarget && row.Snapshot == null)
                         await RefreshTransportCardAsync(newest, token);
@@ -651,16 +606,24 @@ namespace JoesScanner.ViewModels
 
         private (CallItem? Previous, CallItem? Next) AdjacentLiveCards()
         {
-            var visible = Calls.Where(call => (_visibleLiveServer == null || call.ServerId == _visibleLiveServer) &&
-                (_visibleFavoriteFilter?.Invoke(call) ?? true)).ToArray();
+            var visible = _visibleLiveCards ?? Calls;
             var anchor = _manualPlaybackTarget ?? _currentPlayingCall ?? _lastTransportCall;
-            var index = Array.FindIndex(visible, call => ReferenceEquals(call, anchor) ||
-                call.LiveArrivalSequence.HasValue && call.LiveArrivalSequence == anchor?.LiveArrivalSequence);
+            var index = IndexOfCard(visible, anchor);
             // The first card is the navigation anchor when the current recording
             // belongs to a different view or has aged out of the display.
             index = Math.Max(index, 0);
-            return (index + 1 < visible.Length ? visible[index + 1] : null,
+            return (index + 1 < visible.Count ? visible[index + 1] : null,
                 index > 0 ? visible[index - 1] : null);
+        }
+
+        private static int IndexOfCard(IReadOnlyList<CallItem> cards, CallItem? target)
+        {
+            if (target == null)
+                return -1;
+            var match = RecordingIdentity.Find(cards, target);
+            for (var i = 0; i < cards.Count; i++)
+                if (ReferenceEquals(cards[i], match)) return i;
+            return -1;
         }
 
         private async Task<double> GetEffectivePlaybackRateAsync(CallItem item, CancellationToken token)
@@ -669,21 +632,10 @@ namespace JoesScanner.ViewModels
             if (step == 0 || !AudioEnabled)
                 return 1.0;
 
-            var catchingUp = false;
-            if (item.LiveArrivalSequence is { } sequence && ScopeOf(item) != null)
-            {
-                var traversal = _manualLiveTraversal;
-                if (traversal?.FavoritesOnly == true)
-                    catchingUp = await ReadNextLiveRecordingAsync(token, traversal, sequence) != null;
-                else
-                {
-                    var scopes = traversal == null ? AutomaticQueueScopes() : TraversalScopes(traversal);
-                    catchingUp = traversal?.VisibleReplays.Any(card => card.LiveArrivalSequence > sequence) == true;
-                    if (!catchingUp)
-                        catchingUp = await _durableQueue.CountReadyAsync(scopes, LocalRecoveryFloor, sequence, token,
-                            traversal == null ? _automaticAudioFilter : null) > 0;
-                }
-            }
+            var catchingUp = _manualLiveTraversal is { } traversal ? traversal.HasNext :
+                item.LiveArrivalSequence is { } sequence && ScopeOf(item) != null &&
+                await _durableQueue.CountReadyAsync(AutomaticQueueScopes(), LocalRecoveryFloor, sequence, token,
+                    _automaticAudioFilter) > 0;
 
             if (!catchingUp)
                 return 1.0;
@@ -715,7 +667,6 @@ namespace JoesScanner.ViewModels
             if (!request.IsManual)
                 await FlushLiveCompletionAsync(cancellationToken);
 
-            var isCompletedReplay = item.IsCompletedReplay;
             Task? saveCompletion = null;
             await _playbackOwnership.RunNativeAsync(live, cancellationToken, async token =>
             {
@@ -727,8 +678,11 @@ namespace JoesScanner.ViewModels
                     if (!request.IsManual && scope == null)
                         return;
                     owner?.Validate();
+                    if (request.IsManual && _manualLiveTraversal is { } traversal &&
+                        (!traversal.IsEligibleIdentity || IsFilteredForPlayback(item, traversal.IsFirst)))
+                        return;
                     RequireCurrentRecordingAccount(item);
-                    if (!request.IsManual && _manualLiveTraversal == null && !AutomaticAudioIncludes(item))
+                    if (!request.IsManual && !AutomaticAudioIncludes(item))
                     {
                         request.Cancel();
                         token.ThrowIfCancellationRequested();
@@ -751,7 +705,7 @@ namespace JoesScanner.ViewModels
                                 if (!ReferenceEquals(_nativeLiveCompletion, completion) || !request.CanContinue ||
                                     !_playbackOwnership.IsCurrent(live) || token.IsCancellationRequested || owner?.Token.IsCancellationRequested == true || completion.IsFinished)
                                     return;
-                                IsAutomaticActiveCard = !request.IsManual && _manualLiveTraversal == null;
+                                IsAutomaticActiveCard = !request.IsManual;
                                 PublishActiveLiveCard(item, completion);
                                 if (forecastFrom is { } choice && sourceRevision == _automaticAudioRevision &&
                                     preloadRevision == _automaticPreloads.Revision)
@@ -784,7 +738,7 @@ namespace JoesScanner.ViewModels
                     AppLog.DebugWriteLine(() => $"Audio teardown after confirmed playback ({ex.GetType().Name}).");
                 }
 
-                if (completion.Confirmed && !isCompletedReplay && scope != null &&
+                if (completion.Confirmed && scope != null &&
                     TryGetDurableRecording(item, scope, out var id))
                     saveCompletion = _playbackCommit.ConfirmAsync(scope, id);
             }, item.ServerId);

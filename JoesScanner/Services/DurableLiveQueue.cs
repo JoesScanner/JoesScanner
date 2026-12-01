@@ -74,7 +74,6 @@ public sealed partial class DurableLiveQueue
     internal sealed record Recording(string Id, long ArrivalSequence, long? RecordedUtc, LiveCallSnapshot? Snapshot,
         RecordingAccessContext Access, long Owner)
     {
-        internal bool IsCompletedReplay { get; init; }
         internal long AudioRevision { get; init; }
         internal bool AudioRecovered { get; init; }
         internal bool Resuming { get; init; }
@@ -91,7 +90,7 @@ public sealed partial class DurableLiveQueue
                 BackendId = Id, ServerId = serverId, LiveState = state, RecordingTimeUtc = timestamp,
                 RecordingServer = server, RecordingAccess = Access, LivePlaybackOwner = Owner, LiveArrivalSequence = ArrivalSequence,
                 LiveAudioRevision = AudioRevision,
-                Timestamp = timestamp?.LocalDateTime ?? default, CardMetadata = metadata, IsCompletedReplay = IsCompletedReplay,
+                Timestamp = timestamp?.LocalDateTime ?? default, CardMetadata = metadata,
                 Talkgroup = metadata.Talkgroup ?? string.Empty, Source = metadata.Radio ?? string.Empty,
                 Site = metadata.Site ?? string.Empty, VoiceReceiver = metadata.Receiver ?? string.Empty,
                 CallDurationSeconds = metadata.DurationSeconds ?? 0,
@@ -469,73 +468,25 @@ public sealed partial class DurableLiveQueue
           AND ((q.first_owner = $owner AND q.origin = $live) OR $floor = 0 OR q.recorded_utc BETWEEN $floor AND $ceiling)
         """;
 
-    internal Task<Recording?> NextAsync(Run run, long historicalFloor, CancellationToken token,
-        long? afterArrival = null, IReadOnlyList<long>? visibleReplays = null) =>
-        WithConnectionAsync(token, db => ReadNext(db, run, historicalFloor, afterArrival, visibleReplays));
+    internal Task<Recording?> NextAsync(Run run, long historicalFloor, CancellationToken token) =>
+        WithConnectionAsync(token, db => ReadNext(db, run, historicalFloor));
 
-    internal Task<Selection?> NextAsync(IReadOnlyList<Run> runs, Func<Run, long> recoveryFloor, CancellationToken token,
-        long? afterArrival = null, IReadOnlyList<long>? visibleReplays = null) =>
-        SelectAcrossAsync(runs, token, older: false,
-            (db, tx, run) => ReadNext(db, run, recoveryFloor(run), afterArrival, visibleReplays, tx));
+    internal Task<Selection?> NextAsync(IReadOnlyList<Run> runs, Func<Run, long> recoveryFloor, CancellationToken token) =>
+        SelectAcrossAsync(runs, token, older: false, (db, tx, run) => ReadNext(db, run, recoveryFloor(run), tx));
 
-    private static Recording? ReadNext(SqliteConnection db, Run run, long historicalFloor,
-        long? afterArrival, IReadOnlyList<long>? visibleReplays, SqliteTransaction? transaction = null)
+    private static Recording? ReadNext(SqliteConnection db, Run run, long historicalFloor, SqliteTransaction? transaction = null)
     {
-            var pending = FindNext("q.disposition = 0");
-            if (visibleReplays is not { Count: > 0 })
-                return pending;
-
-            // Keep the ordinary FIFO seek on the pending index. A manual pass
-            // separately admits only the completed recordings from its card snapshot.
-            var keys = string.Join(", ", Enumerable.Range(0, visibleReplays.Count).Select(index => "$replay" + index));
-            var replay = FindNext($"q.disposition = 1 AND q.arrival_sequence IN ({keys})", visibleReplays);
-            return replay != null && (pending == null || replay.ArrivalSequence < pending.ArrivalSequence) ? replay : pending;
-
-            Recording? FindNext(string disposition, IReadOnlyList<long>? replays = null)
-            {
-                using var command = EligibleCommand(db, run, historicalFloor, $"""
-                    SELECT q.recorded_utc, q.payload, q.origin, q.protected, q.account_scope, q.first_owner,
-                           q.arrival_sequence, q.recording_id, q.audio_revision
-                    FROM live_queue_recordings q JOIN live_queue_servers s USING (server, account_scope)
-                    WHERE {EligibleRecording} AND {disposition}
-                      AND q.arrival_sequence >= s.playback_floor AND q.arrival_sequence > $after
-                    ORDER BY q.arrival_sequence LIMIT 1
-                    """, ("$after", afterArrival ?? 0));
-                command.Transaction = transaction;
-                if (replays != null)
-                    for (var index = 0; index < replays.Count; index++)
-                        command.Parameters.AddWithValue("$replay" + index, replays[index]);
-                using var reader = command.ExecuteReader();
-                return reader.Read() ? Read(reader, reader.GetString(7)) with { IsCompletedReplay = replays != null } : null;
-            }
+        using var command = EligibleCommand(db, run, historicalFloor, $"""
+            SELECT q.recorded_utc, q.payload, q.origin, q.protected, q.account_scope, q.first_owner,
+                   q.arrival_sequence, q.recording_id, q.audio_revision
+            FROM live_queue_recordings q JOIN live_queue_servers s USING (server, account_scope)
+            WHERE {EligibleRecording} AND q.disposition = 0 AND q.arrival_sequence >= s.playback_floor
+            ORDER BY q.arrival_sequence LIMIT 1
+            """);
+        command.Transaction = transaction;
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? Read(reader, reader.GetString(7)) : null;
     }
-
-    internal Task<bool> SetPlaybackFloorAsync(Run run, long historicalFloor, long sequence, CancellationToken token) =>
-        SetPlaybackFloorAsync(new[] { run }, run, historicalFloor, sequence, token);
-
-    internal Task<bool> SetPlaybackFloorAsync(IReadOnlyList<Run> runs, Run selected, long historicalFloor,
-        long sequence, CancellationToken token) =>
-        InArrivalOrderAsync(() => WithConnectionAsync(token, db =>
-        {
-            using var transaction = db.BeginTransaction();
-            using var command = EligibleCommand(db, selected, historicalFloor, $"""
-                UPDATE live_queue_servers AS s SET playback_floor = $sequence
-                WHERE s.server = $server AND s.account_scope = $account AND s.owner = $owner AND s.stopped = 0
-                  AND EXISTS (SELECT 1 FROM live_queue_recordings q
-                              WHERE {EligibleRecording} AND q.arrival_sequence = $sequence)
-                """, ("$sequence", sequence));
-            command.Transaction = transaction;
-            token.ThrowIfCancellationRequested();
-            var changed = command.ExecuteNonQuery() != 0;
-            if (changed)
-            {
-                foreach (var run in runs)
-                    if (run != selected)
-                        UpdatePlaybackFloor(db, transaction, run, sequence);
-            }
-            CommitRuns(runs, transaction, token);
-            return changed;
-        }), token);
 
     internal Task<long> SetPlaybackFloorAtLiveEdgeAsync(Run run, CancellationToken token, bool skipOutstandingRecovery = false) =>
         SetPlaybackFloorAtLiveEdgeAsync(new[] { run }, token, skipOutstandingRecovery);

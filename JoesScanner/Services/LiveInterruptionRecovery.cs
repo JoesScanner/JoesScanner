@@ -21,6 +21,18 @@ internal sealed class LiveInterruptionRecovery(TimeProvider clock, Action<LiveIn
     private long _started;
     private TimeSpan _elapsedBeforeStart;
     private long? _recoveredAt;
+    private TaskCompletionSource? _unblocked;
+
+    internal Task WaitForUnblockedAsync(CancellationToken token) => IsInterrupted
+        ? (_unblocked ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task.WaitAsync(token)
+        : Task.CompletedTask;
+
+    private void NotifyUnblocked()
+    {
+        if (IsInterrupted) return;
+        _unblocked?.TrySetResult();
+        _unblocked = null;
+    }
 
     internal DateTimeOffset? Since => _checkpoint?.Since;
     internal bool RequiresPlay => _checkpoint?.RequiresPlay == true;
@@ -77,6 +89,7 @@ internal sealed class LiveInterruptionRecovery(TimeProvider clock, Action<LiveIn
     {
         _blocked = 0;
         DiscardRecovery();
+        NotifyUnblocked();
     }
 
     internal void DiscardRecovery()
@@ -96,6 +109,7 @@ internal sealed class LiveInterruptionRecovery(TimeProvider clock, Action<LiveIn
     {
         if (_checkpoint != null && !IsInterrupted)
             _recoveredAt ??= clock.GetTimestamp();
+        NotifyUnblocked();
     }
 
     private TimeSpan ElapsedSince(DateTimeOffset since)

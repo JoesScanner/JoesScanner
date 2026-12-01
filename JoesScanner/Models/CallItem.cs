@@ -34,7 +34,7 @@ namespace JoesScanner.Models
         internal long? LiveArrivalSequence { get; set; }
         internal long LiveAudioRevision { get; set; }
         internal bool IsOrderingUpdate { get; init; }
-        internal bool IsCompletedReplay { get; set; }
+        internal long? PresentedInLiveSession { get; set; }
         internal bool HasUnplayedLateAudio { get; private set; }
         internal long TranscriptionCorrectionVersion { get; private set; }
 

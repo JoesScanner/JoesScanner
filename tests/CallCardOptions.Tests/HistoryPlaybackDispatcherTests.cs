@@ -18,6 +18,7 @@ internal static partial class HistoryPlaybackDispatcherTests
         await StopWithPendingNotificationsAsync();
         await NavigateDuringPlaybackStartupAsync();
         await SelectedPlaybackSkipsFailedRecordingsAsync();
+        await PreciseChronologicalPlaybackAsync();
         await StandalonePagingToolbarAsync();
         await PrefetchRespectsThresholdAsync();
         await PrefetchKeepsPlaybackSequenceAsync();
@@ -414,6 +415,27 @@ internal static partial class HistoryPlaybackDispatcherTests
         Console.WriteLine("PASS Selected History playback advances at the chosen rate, skips failures once, and stops at the newest result");
     }
 
+    private static async Task PreciseChronologicalPlaybackAsync()
+    {
+        using var dispatcher = new HistoryTestDispatcher();
+        var audio = new HandoffAudio();
+        var history = new HistoryViewModel(new PlaybackOwnership(), audio);
+        await OpenAsync(dispatcher, history);
+        var first = history.MakeCallForTest("oldest", 0, 2);
+        var alpha = history.MakeCallForTest("a", 0, 0, ticks: 1);
+        var zulu = history.MakeCallForTest("z", 0, 3, ticks: 1);
+        var last = history.MakeCallForTest("newest", 0, 1, ticks: 2);
+        var page = new[] { alpha, last, first, zulu };
+        Array.Sort(page, HistoryResultOrder.Compare);
+        await dispatcher.DispatchAsync(() => history.SearchForTestAsync(page, false)).Unwrap();
+        await history.SelectForTestAsync(first).WaitAsync(Timeout);
+        LiveHistoryHandoffTests.Check(audio.Started.SequenceEqual(["oldest", "a", "z", "newest"]) &&
+            audio.Completed.SequenceEqual(audio.Started),
+            "History must play ascending ticks and use ordinal recording identity on exact ties, independent of archive offset.");
+        await history.OnPageClosedAsync();
+        Console.WriteLine("PASS History starts oldest, a, z, newest across 100 ns timestamps and an exact tie");
+    }
+
     private static async Task PreviousSharesTheOlderPageAsync()
     {
         using var dispatcher = new HistoryTestDispatcher();
@@ -423,8 +445,8 @@ internal static partial class HistoryPlaybackDispatcherTests
         await OpenAsync(dispatcher, history);
         var newest = history.MakeCallForTest("newest", -1);
         var oldest = history.MakeCallForTest("row_10", -2, archiveOffset: 249);
-        var older = history.MakeCallForTest("row_9", -2, archiveOffset: 250);
-        var last = history.MakeCallForTest("row_8", -3);
+        var older = history.MakeCallForTest("row_09", -2, archiveOffset: 250);
+        var last = history.MakeCallForTest("row_08", -3);
         var prefetchStarted = LiveHistoryHandoffTests.Signal();
         var response = new TaskCompletionSource<HistorySearchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         HistorySearchResult? observed = null;
@@ -466,7 +488,7 @@ internal static partial class HistoryPlaybackDispatcherTests
             });
             response.SetResult(new(observed!.Snapshot, observed.Cursor, [older, last], false));
             await manual.WaitAsync(Timeout);
-            await ExpectStartAsync(starts, "row_9");
+            await ExpectStartAsync(starts, "row_09");
             await original.WaitAsync(Timeout);
             await dispatcher.DispatchAsync(() =>
             {
@@ -479,12 +501,12 @@ internal static partial class HistoryPlaybackDispatcherTests
             await ExpectStartAsync(starts, "row_10");
             await crossing.WaitAsync(Timeout);
             var again = history.PreviousForTestAsync();
-            await ExpectStartAsync(starts, "row_9");
+            await ExpectStartAsync(starts, "row_09");
             await newer.WaitAsync(Timeout);
             await history.StopForTestAsync();
             await again.WaitAsync(Timeout);
             await history.OnPageClosedAsync();
-            LiveHistoryHandoffTests.Check(acquired.SequenceEqual(["row_10", "row_9"]) &&
+            LiveHistoryHandoffTests.Check(acquired.SequenceEqual(["row_10", "row_09"]) &&
                 history.PagesForTest.PageRequests == 1 && shared.UsageBytes > 0,
                 "Adjacent navigation must reuse audio and leave it available to the shared cache after History closes.");
         }

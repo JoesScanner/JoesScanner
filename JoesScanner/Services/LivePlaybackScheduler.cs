@@ -92,11 +92,11 @@ internal sealed class LivePlaybackScheduler(IFavoriteTalkgroupMembership favorit
 
     internal async Task<Scheduled?> SelectAsync(DurableLiveQueue journal, IReadOnlyList<DurableLiveQueue.Run> scopes,
         Func<DurableLiveQueue.Run, long> recoveryFloor, LivePlaybackPreferences options, CancellationToken token,
-        long? after = null, IReadOnlyList<long>? visibleReplays = null, LiveAutomaticAudioFilter? automatic = null)
+        LiveAutomaticAudioFilter? automatic = null)
     {
-        var window = await journal.ReadReadyWindowAsync(scopes, recoveryFloor, after.HasValue || !options.GroupCalls ? 1 : Lookahead,
-            token, after ?? 0, visibleReplays, automatic);
-        var choice = Choose(window.Select(ToCandidate), options, manualReplay: after.HasValue);
+        var window = await journal.ReadReadyWindowAsync(scopes, recoveryFloor, options.GroupCalls ? Lookahead : 1,
+            token, automatic);
+        var choice = Choose(window.Select(ToCandidate), options);
         return choice is { } selected
             ? new(window.First(row => row.Row.ArrivalSequence == selected.Candidate.Arrival), selected)
             : null;
@@ -135,12 +135,12 @@ internal sealed class LivePlaybackScheduler(IFavoriteTalkgroupMembership favorit
     private long _furthestCompleted;
 
     // The journal supplies already eligible candidates in local arrival order.
-    internal Choice? Choose(IEnumerable<Candidate> candidates, LivePlaybackPreferences options, bool manualReplay = false)
+    internal Choice? Choose(IEnumerable<Candidate> candidates, LivePlaybackPreferences options)
     {
         var window = candidates.Take(Lookahead).ToArray();
         if (window.Length == 0)
             return null;
-        if (!options.GroupCalls || manualReplay)
+        if (!options.GroupCalls)
             return new(window[0], false);
 
         var waiting = window.Select(candidate => new Choice(candidate, options.PrioritizeFavorites &&

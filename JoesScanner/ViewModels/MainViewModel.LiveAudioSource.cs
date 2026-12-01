@@ -15,7 +15,6 @@ public partial class MainViewModel
     private readonly LivePlaybackRequests _favoriteAudioUpdates = new();
     private Task? _audioSourceBoundary;
     private int _automaticAudioRevision;
-    private int _audioSourceGeneration;
     private LivePlaybackRequests.Request? _nativeLiveRequest;
 
     public bool IsSelectedLiveAudioMode => _livePlaybackPreferences.SourceMode == LiveAudioSourceMode.SelectedOnly;
@@ -94,16 +93,15 @@ public partial class MainViewModel
             _favoriteAudioUpdates.RetireCurrent();
             _audioSourceBoundary = null;
             ++_automaticAudioRevision;
-            ++_audioSourceGeneration;
-            _manualLiveTraversal = null;
-            _transportLookups.RetireCurrent();
+            if (!_transportLookups.HasManualSelection)
+                _transportLookups.RetireCurrent();
             CancelSourceRecoveryJump();
             SetPlaybackRetry(null);
             ResetScheduler();
 
             // Once a request has entered the native owner, changing the source
             // leaves that recording alone. A download can be retired immediately.
-            if (_nativeLiveRequest?.CanContinue != true)
+            if (!_playbackRequests.HasManualSelection && _nativeLiveRequest?.CanContinue != true)
                 _playbackRequests.CancelCurrent();
 
             if (AudioEnabled && _monitoring.Current is { } run && _monitoring.CanRecover(run) &&

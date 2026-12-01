@@ -21,7 +21,7 @@ internal static class FreshLiveSessionContractTests
             ("SES-01 AutoPlay Off launches without a scanner transport", AutoPlayOffAsync),
             ("SES-02 / SES-06 AutoPlay On launches at the fresh Live edge", AutoPlayOnAsync),
             ("SES-03 On-screen and system Play drive the queue with AutoPlay Off", UserPlayAsync),
-            ("SES-04 / MAN-04 Stop preserves cards for one-shot playback", StopKeepsCardsForOneShotAsync),
+            ("SES-04 / MAN-04 Stop preserves cards for manual review", StopKeepsCardsForReviewAsync),
             ("SES-05 A delayed queue read cannot play after Stop and Play", RetiredQueueReadAsync),
             ("Retired session callbacks cannot change the replacement", RetiredCallbacksAsync),
             ("Passive refresh cannot reach a stopped or replaced session", PassiveMetadataRefreshAsync),
@@ -248,7 +248,7 @@ internal static class FreshLiveSessionContractTests
         await live.StopMonitoringAsync();
     }
 
-    private static async Task StopKeepsCardsForOneShotAsync(string path)
+    private static async Task StopKeepsCardsForReviewAsync(string path)
     {
         var audio = new HandoffAudio();
         var live = new MainViewModel(new PlaybackOwnership(), audio, path);
@@ -276,8 +276,8 @@ internal static class FreshLiveSessionContractTests
 
             audio.Playing = null;
             await live.PressVisibleCardForTestAsync(live.CardForTest("review")).WaitAsync(Watchdog);
-            Handoff.Check(audio.Started.SequenceEqual(["active", "review"]) && audio.Completed.SequenceEqual(["review"]),
-                "Stopped playback must play only the chosen card. The canceled automatic clip must not complete.");
+            Handoff.Check(audio.Started.SequenceEqual(["active", "review", "active"]) && audio.Completed.SequenceEqual(["review", "active"]),
+                "With Audio On, stopped review must play from the tapped card to the top. Only the new manual attempts complete.");
             Handoff.Check(live.MonitoringGenerationForContractTest == null && live.ResumeRequests == 0,
                 "The manual selection must leave monitoring and the automatic queue stopped.");
         }

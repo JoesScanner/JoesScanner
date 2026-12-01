@@ -22,7 +22,7 @@ internal static partial class IntelligentLivePlaybackTests
         try
         {
             await LateAudioAsync(Path.Combine(directory.FullName, "late.db"));
-            await ScopedManualReplayAsync(Path.Combine(directory.FullName, "scope.db"));
+            await CompletedOutsideSchedulerAsync(Path.Combine(directory.FullName, "scope.db"));
             await FavoritesManualNavigationAsync(Path.Combine(directory.FullName, "favorites-navigation.db"));
             await RunFavoritesTraversalAsync(directory.FullName);
             await AutomaticJumpAtBoundaryAsync(Path.Combine(directory.FullName, "boundary.db"));
@@ -197,32 +197,30 @@ internal static partial class IntelligentLivePlaybackTests
         }
     }
 
-    private static async Task ScopedManualReplayAsync(string path)
+    private static async Task CompletedOutsideSchedulerAsync(string path)
     {
         var queue = new DurableLiveQueue(new Paths(path));
         var a = new DurableLiveQueue.Run("https://recorder-a.test", 21, null, ServerId: ServerA);
         var b = new DurableLiveQueue.Run("https://recorder-b.test", 22, null, ServerId: ServerB);
         await queue.StartListeningAsync(a, Now, default);
         await queue.StartListeningAsync(b, Now, default);
-        var at = (await Observe(queue, a, "tap", "tap.wav", "dispatch")).ArrivalSequence!.Value;
         await Observe(queue, b, "other-view", "other.wav", "dispatch");
-        var replay = (await Observe(queue, a, "already-played", "previous.wav", "patrol")).ArrivalSequence!.Value;
+        await Observe(queue, a, "already-played", "previous.wav", "patrol");
         await queue.CommitCompletionAsync(a, "already-played");
-        await Observe(queue, a, "same-group-as-tap", "next.wav", "dispatch");
-        var favorites = CreateScheduler(Group(ServerA, "radio-system", "dispatch"), Group(ServerB, "radio-system", "dispatch"));
-        var next = await favorites.SelectAsync(queue, [a], _ => 0, Defaults, default, at, [replay]);
-        Check(next?.Row.Row.Id == "already-played" && next.Row.Row.IsCompletedReplay,
-            "Manual replay merges eligible visible completed rows with waiting calls in the original view.");
-        next = await favorites.SelectAsync(queue, [a], _ => 0, Defaults, default, replay, [replay]);
-        Check(next?.Row.Row.Id == "same-group-as-tap" && await queue.CountReadyAsync([b], _ => 0, null, default) == 1,
-            "Manual replay must not consume another view or prioritize its Favorite.");
-        Console.WriteLine("PASS Durable manual replay stays in its original view and follows arrival-order FIFO");
+        await Observe(queue, a, "already-played", "revised.wav", "dispatch");
+        await Observe(queue, a, "pending", "next.wav", "dispatch");
+        var scheduler = CreateScheduler(Group(ServerA, "radio-system", "dispatch"));
+        var next = await scheduler.SelectAsync(queue, [a], _ => 0, Defaults, default);
+        Check(next?.Row.Row.Id == "pending" && await queue.CountReadyAsync([b], _ => 0, null, default) == 1,
+            "A revised terminal recording must stay outside the scheduler even when its group is prioritized.");
+        Console.WriteLine("PASS Only pending recordings can enter the automatic scheduler after metadata or grouping changes");
     }
 
     private static async Task FavoritesManualNavigationAsync(string path)
     {
         var player = new HandoffAudio();
         var live = new MainViewModel(new PlaybackOwnership(), player, path);
+        live.ConfigureAudioSourceRecordersForTest(ServerA, ServerB);
         await live.StartForTestAsync();
         await live.AddForTestAsync("favorite-old", previouslyPlayed: true);
         await live.AddForTestAsync("ordinary", previouslyPlayed: true);
@@ -234,7 +232,8 @@ internal static partial class IntelligentLivePlaybackTests
         await live.PressVisibleCardForTestAsync(live.CardForTest("favorite-new"));
         await live.NavigateForTestAsync(1);
         await live.NavigateForTestAsync(-1);
-        Check(player.Completed.SequenceEqual(["favorite-new", "favorite-old", "favorite-new"]) && live.OpenedTransportsForTest == 1,
+        Check(player.Started.SequenceEqual(["favorite-new", "favorite-old", "favorite-new"]) &&
+            player.Completed.SequenceEqual(player.Started) && live.OpenedTransportsForTest == 2,
             "Favorites manual playback must stay inside the projection and leave monitoring stopped. Played " +
             string.Join(", ", player.Completed));
         Console.WriteLine("PASS Favorites manual playback and adjacent navigation stay inside the current Favorites view");
@@ -291,7 +290,11 @@ internal static partial class IntelligentLivePlaybackTests
             PlaybackOptionsForTest = Defaults with { WarningThreshold = 2, JumpThreshold = 3 }
         };
         await live.StartForTestAsync();
-        await live.AddForTestAsync("manual");
+        foreach (var id in new[] { "manual", "above-1", "above-2" })
+        {
+            await live.AddForTestAsync(id, previouslyPlayed: true);
+            await live.MarkCompletedForTestAsync(id);
+        }
         var started = LiveHistoryHandoffTests.Signal();
         var release = LiveHistoryHandoffTests.Signal();
         player.Playing = (id, cancellation) => id == "manual" && started.TrySetResult()
@@ -306,9 +309,9 @@ internal static partial class IntelligentLivePlaybackTests
         release.SetResult();
         await selection.WaitAsync(token);
         await live.ResumedQueue.WaitAsync(token);
-        Check(player.Completed.SequenceEqual(["manual", "ready1", "ready2", "ready3", "ready4"]),
-            "Manual replay above the automatic limit must continue FIFO.");
-        Console.WriteLine("PASS Manual replay preserves every eligible call above the automatic Jump threshold");
+        Check(player.Started.SequenceEqual(["manual", "above-1", "above-2"]) && player.Completed.SequenceEqual(player.Started),
+            "Backlog management can apply the automatic jump only after the complete captured pass.");
+        Console.WriteLine("PASS Manual traversal finishes both successors before automatic backlog management takes over");
     }
 
     private static async Task ManualPreparationFailureAsync(string path)

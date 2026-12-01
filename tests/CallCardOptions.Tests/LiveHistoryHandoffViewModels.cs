@@ -4,13 +4,6 @@ using JoesScanner.Services;
 
 namespace JoesScanner.Services
 {
-    public sealed partial class DurableLiveQueue
-    {
-        // Reserve a writer ahead of the manual seek using the journal's normal FIFO.
-        internal Task HoldWriterForTestAsync(Task<bool> release) =>
-            InArrivalOrderAsync(() => release, CancellationToken.None);
-    }
-
     internal sealed class RecordingAccessException(string message) : InvalidOperationException(message);
     internal sealed class FirewallAuthenticationException(string message) : HttpRequestException(message);
     internal readonly record struct RecorderRequestScope(Uri Endpoint, Guid? ServerId = null, RecorderOperation? Operation = null);
@@ -35,9 +28,9 @@ namespace JoesScanner.ViewModels
         private readonly LivePlaybackRequests _playbackRequests = new();
         private readonly LivePlaybackRequests _transportLookups = new();
         private readonly LiveQueueWake _queueWake = new();
-        private readonly LivePlaybackScheduler _scheduler = new(new FavoriteTalkgroupSnapshot([]));
+        private readonly LivePlaybackScheduler _scheduler;
         private readonly LiveBacklogGuard _backlog = new();
-        private Guid? _visibleLiveServer;
+        private LiveCallDisplay? _testDisplay;
         private LivePlaybackPreferences _livePlaybackPreferences = LivePlaybackPreferences.Default;
         internal LivePlaybackPreferences PlaybackOptionsForTest
         {
@@ -115,8 +108,9 @@ namespace JoesScanner.ViewModels
             };
         private string LastQueueEvent { get; set; } = string.Empty;
 
-        internal MainViewModel(PlaybackOwnership ownership, HandoffAudio player, string path)
+        internal MainViewModel(PlaybackOwnership ownership, HandoffAudio player, string path, IFavoriteTalkgroupMembership? favorites = null)
         {
+            _scheduler = new(favorites ?? new FavoriteTalkgroupSnapshot([]));
             _playbackOwnership = ownership;
             _audioPlaybackService = player;
             _durableQueue = new DurableLiveQueue(new TestPaths(path));
@@ -138,7 +132,6 @@ namespace JoesScanner.ViewModels
             SetLiveAudioRecorders([(first, "Recorder A", true), (second, "Recorder B", true)]);
         }
 
-        internal Task HoldJournalForTestAsync(Task<bool> release) => _durableQueue.HoldWriterForTestAsync(release);
         internal long PlaybackFloorForTest => _livePlaybackFloor;
         internal bool ManualNativeRequestActiveForTest => _nativeLiveRequest is { IsManual: true, CanContinue: true };
 
@@ -148,6 +141,7 @@ namespace JoesScanner.ViewModels
         {
             _favoritesForAudio = favorites.Select(item => (item.Server, new FavoriteTalkgroupIdentity(
                 "id:SYS", "", "", "id:" + item.Talkgroup))).ToHashSet();
+            _testDisplay?.RefreshFavorites();
             return RefreshFavoriteAudioSourceAsync();
         }
 
@@ -337,7 +331,14 @@ namespace JoesScanner.ViewModels
                 RecordingAccess = new RecordingAccessContext(RecordingOrigin.Live, false)
             });
         internal Task NavigateForTestAsync(int direction) => NavigateToAdjacentCallAsync(direction);
-        internal void UseFavoritesViewForTest(Func<CallItem, bool>? filter) => _visibleFavoriteFilter = filter;
+        internal void UseFavoritesViewForTest(Func<CallItem, bool>? filter)
+        {
+            _testDisplay?.Detach();
+            _testDisplay = new(Calls, favorite: filter);
+            _testDisplay.SetServers(new[] { _firstRecorderId, _secondRecorderId }.OfType<Guid>());
+            _testDisplay.Observe();
+            SetVisibleLiveView(filter == null ? _testDisplay.CombinedCards : _testDisplay.Favorites, favorites: filter);
+        }
         internal bool IsFavoriteForTest(CallItem card) => card.ServerId is { } id &&
             FavoriteTalkgroupIdentity.From(card.CardMetadata) is { } identity && _favoritesForAudio.Contains((id, identity));
         internal Task JumpForTestAsync() => JumpToLiveAsync();
@@ -361,10 +362,11 @@ namespace JoesScanner.ViewModels
         }
 
         private async Task<(CallItem Call, LivePlaybackScheduler.Choice Choice)?> GetNextDurableCallAsync(
-            CancellationToken token, int version, ManualLiveTraversal? traversal)
+            CancellationToken token, int version)
         {
             var delay = Interlocked.Exchange(ref _nextSelection, null);
-            var next = await ReadNextLiveRecordingAsync(token, traversal);
+            var next = await _scheduler.SelectAsync(_durableQueue, AutomaticQueueScopes(), LocalRecoveryFloor,
+                _livePlaybackPreferences, token, automatic: _automaticAudioFilter);
             if (delay != null)
             {
                 delay.Reached.TrySetResult();
@@ -373,8 +375,7 @@ namespace JoesScanner.ViewModels
             }
             if (next == null)
                 return null;
-            var card = ResolveLivePlaybackCard(next, traversal);
-            card.IsCompletedReplay = next.Row.Row.IsCompletedReplay;
+            var card = ResolveDurableCard(next.Row.Scope, next.Row.Row);
             card.LiveAudioRevision = next.Row.Row.AudioRevision;
             return (card, next.Choice);
         }
@@ -400,12 +401,12 @@ namespace JoesScanner.ViewModels
         {
             if (IsFilteredForPlayback(item, allowFilteredPlayback))
             {
-                if (ScopeOf(item) is { } filtered)
+                if (!request.IsManual && ScopeOf(item) is { } filtered)
                     await _durableQueue.MarkAsync(filtered, item.BackendId, PlaybackOutcome.Skipped, request.Token);
                 return PlaybackOutcome.Skipped;
             }
             _currentPlayingCall = item;
-            var completion = new PlaybackCompletion();
+            var completion = new PlaybackCompletion { Pause = _livePause };
             try
             {
                 var outcome = await PlaybackAttempt.RunAsync(async () =>
@@ -469,7 +470,14 @@ namespace JoesScanner.ViewModels
         internal Task ReadBacklogForTestAsync() => RequestReadyCountForTestAsync();
         internal bool BacklogJumpForTest => _backlog.JumpPending;
         internal bool BacklogWarningForTest => _backlog.WarningActive;
-        internal Guid? VisibleServerForTest { set => _visibleLiveServer = value; }
+        internal Guid? VisibleServerForTest
+        {
+            set
+            {
+                UseFavoritesViewForTest(null);
+                SetVisibleLiveView(value is { } id ? _testDisplay!.ForServer(id) : _testDisplay!.CombinedCards, value);
+            }
+        }
 
         private void SetPlaybackRetry(CallItem? item, bool automatic = false)
         {
@@ -622,13 +630,13 @@ namespace JoesScanner.ViewModels
             return SearchAsync();
         }
 
-        internal CallItem MakeCallForTest(string id, int seconds, int? archiveOffset = null) =>
+        internal CallItem MakeCallForTest(string id, int seconds, int? archiveOffset = null, int ticks = 0) =>
             new()
             {
                 BackendId = id,
                 ServerId = _historyRecorder!.Id,
                 RecordingServer = _historyRecorder.Endpoint,
-                RecordingTimeUtc = HistoryTime.AddSeconds(seconds),
+                RecordingTimeUtc = HistoryTime.AddSeconds(seconds).AddTicks(ticks),
                 HistoryArchiveOffset = archiveOffset
             };
 

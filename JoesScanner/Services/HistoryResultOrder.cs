@@ -11,10 +11,10 @@ internal static class HistoryResultOrder
         if (byTime != 0)
             return byTime;
 
-        // The recorder's archive order is stable across the snapshot and
-        // disambiguates calls with the same timestamp, including page ties.
-        var byArchive = Nullable.Compare(first.HistoryArchiveOffset, second.HistoryArchiveOffset);
-        return byArchive != 0 ? byArchive : string.CompareOrdinal(second.BackendId, first.BackendId);
+        // One archive and account per search. Reverse this newest-first order
+        // for playback, resolving exact ties by recorder and ordinal recording ID.
+        var byRecorder = Nullable.Compare(second.ServerId, first.ServerId);
+        return byRecorder != 0 ? byRecorder : string.CompareOrdinal(second.BackendId, first.BackendId);
     }
 
     // Most pages append. Imported recordings can have timestamps out of file

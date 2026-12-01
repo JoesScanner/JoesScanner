@@ -44,8 +44,7 @@ internal sealed class PlaybackTestUiContext : SynchronizationContext
         }
     });
 
-    // Observe state only between complete UI callbacks, including the seek validation
-    // and publication that run together in one production continuation.
+    // Observe state between complete UI callbacks.
     internal async Task WaitForStateAsync(Func<bool> reached, TimeSpan timeout)
     {
         if (reached())

@@ -979,30 +979,37 @@ namespace JoesScanner.Services
 
         internal static DateTimeOffset? TryParseTimestampUtc(string? startTime, string? startTimeUtc)
         {
-            var value = !string.IsNullOrWhiteSpace(startTimeUtc) ? startTimeUtc : startTime;
-            if (string.IsNullOrWhiteSpace(value))
-                return null;
+            var utc = Parse(startTimeUtc, out var unit);
+            if (utc == null) return Parse(startTime, out _);
+            // An archive may pair coarse Unix time with a finer ISO instant. Use
+            // the extra digits only when the two source fields agree at the UTC field's precision.
+            if (unit > 1 && Parse(startTime, out var localUnit) is { } finer && localUnit < unit &&
+                finer.UtcTicks / unit == utc.Value.UtcTicks / unit)
+                return finer;
+            return utc;
 
-            try
+            static DateTimeOffset? Parse(string? value, out long unit)
             {
-                if (value.Contains("T", StringComparison.Ordinal))
+                unit = TimeSpan.TicksPerSecond;
+                if (string.IsNullOrWhiteSpace(value)) return null;
+                if (value.Contains('T'))
                 {
-                    // ISO 8601
-                    var dto = DateTimeOffset.Parse(value.Replace("Z", "+00:00"), CultureInfo.InvariantCulture);
-                    return dto.ToUniversalTime();
+                    if (!DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var iso))
+                        return null;
+                    var point = value.IndexOf('.');
+                    if (point >= 0)
+                        for (var i = point + 1; i < value.Length && char.IsAsciiDigit(value[i]) && unit > 1; i++)
+                            unit /= 10;
+                    return iso.ToUniversalTime();
                 }
 
-                // Unix seconds
-                if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
-                {
-                    return DateTimeOffset.FromUnixTimeSeconds((long)seconds);
-                }
+                if (!decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) ||
+                    seconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() || seconds >= DateTimeOffset.MaxValue.ToUnixTimeSeconds() + 1)
+                    return null;
+                for (var i = 0; i < seconds.Scale && unit > 1; i++)
+                    unit /= 10;
+                return DateTimeOffset.UnixEpoch.AddTicks((long)(seconds * TimeSpan.TicksPerSecond));
             }
-            catch
-            {
-            }
-
-            return null;
         }
 
         public async Task<string?> RefreshRecordingAudioAsync(CallItem item, string server, DateTimeOffset? recordedAt,
