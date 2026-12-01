@@ -1271,9 +1271,9 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
 
                 try
                 {
-                    var hadAddress = call.HasDetectedAddress;
                     _addressDetectionService.Apply(call);
-                    if (!hadAddress && call.HasDetectedAddress)
+                    // The recorder stream may already have detected the address before admission.
+                    if (call.HasDetectedAddress)
                         AddAddressAlertIfNew(call);
                     _ = _what3WordsService.ResolveCoordinatesIfNeededAsync(call, token);
                 }
