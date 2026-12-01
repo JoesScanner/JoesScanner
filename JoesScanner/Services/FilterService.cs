@@ -91,7 +91,10 @@ internal sealed class FilterService
         return _endpoints.GetValueOrDefault(endpoint) ?? new(profile, "unconfigured:" + endpoint, profile);
     }
     internal string ScopeKey(string? url) { lock (_gate) return ForEndpoint(url).Rules; }
-    internal string LegacyProfileKey(string? url) { lock (_gate) return ForEndpoint(url).Profile; }
+    internal string LegacyProfileKey(string rulesKey)
+    {
+        lock (_gate) return _recorders.Values.FirstOrDefault(s => s.Rules == rulesKey)?.Profile ?? rulesKey;
+    }
     internal void ConfigureRecorderScopes(IEnumerable<(Guid Id, string Endpoint, string Key)> scopes, string selected,
         IReadOnlyDictionary<Guid,string>? discoveryScopes = null, IReadOnlySet<Guid>? protectedRecorders = null)
     {

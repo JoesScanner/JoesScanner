@@ -749,9 +749,9 @@ SyncSettingsProfileNameDropdownFromDraft();
                 var waited = Stopwatch.GetElapsedTime(started);
 
                 if (!string.Equals(serverKey, _filterService.ScopeKey(_settings.ServerUrl), StringComparison.OrdinalIgnoreCase))
-                    await LoadSettingsFilterProfilesAsync(applySelectedProfile: true);
+                    await LoadSettingsFilterProfilesAsync(applySelectedProfile: false);
                 else
-                    PublishFilterProfiles(data.Profiles, data.SelectedProfileId, applySelectedProfile: true);
+                    PublishFilterProfiles(data.Profiles, data.SelectedProfileId, applySelectedProfile: false);
 
                 if (_lastDirectoryRefreshUtc == DateTime.MinValue && !IsDirectoryLoading)
                     PublishDirectoryServers(data.Directory);
@@ -934,7 +934,7 @@ SyncSettingsProfileNameDropdownFromDraft();
         {
             var profiles = await _filterProfileStore.GetProfilesForServerAsync(serverKey, CancellationToken.None)
                 .ConfigureAwait(false);
-            var legacyKey = _filterService.LegacyProfileKey(_settings.ServerUrl);
+            var legacyKey = _filterService.LegacyProfileKey(serverKey);
             if (!string.Equals(legacyKey, serverKey, StringComparison.Ordinal))
             {
                 var legacy = await _filterProfileStore.GetProfilesForServerAsync(legacyKey, CancellationToken.None).ConfigureAwait(false);
@@ -972,8 +972,9 @@ SyncSettingsProfileNameDropdownFromDraft();
             if (string.IsNullOrWhiteSpace(name))
                 return null;
 
-            var existing = _settingsFilterProfiles.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-            var profileId = existing?.Id;
+            var serverKey = _filterService.ScopeKey(_settings.ServerUrl);
+            var existing = _settingsFilterProfiles.OrderByDescending(p => p.ServerKey == serverKey).FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            var profileId = existing?.ServerKey == serverKey ? existing.Id : null;
 
             var existingFilters = existing?.Filters ?? new FilterProfileFilters();
             var records = _filterService.GetActiveStateRecords();
@@ -982,7 +983,7 @@ SyncSettingsProfileNameDropdownFromDraft();
             {
                 Id = profileId ?? string.Empty,
                 Name = name,
-	                ServerKey = _filterService.ScopeKey(_settings.ServerUrl),
+	                ServerKey = serverKey,
                 Filters = existingFilters,
                 Rules = records
             };
@@ -990,7 +991,7 @@ SyncSettingsProfileNameDropdownFromDraft();
             await _filterProfileStore.SaveOrUpdateAsync(profile, CancellationToken.None);
             await LoadSettingsFilterProfilesAsync(applySelectedProfile: false);
 
-            var saved = _settingsFilterProfiles.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            var saved = _settingsFilterProfiles.FirstOrDefault(p => p.ServerKey == serverKey && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
             if (saved != null)
                 await SelectSettingsFilterProfileAsync(saved, apply: false);
 
