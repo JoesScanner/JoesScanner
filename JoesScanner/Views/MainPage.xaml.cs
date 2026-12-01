@@ -505,7 +505,7 @@ private static async Task OpenWhat3WordsForCallAsync(JoesScanner.Models.CallItem
     
 
 
-private void OnAlertTapped(object? sender, TappedEventArgs e)
+private async void OnAlertTapped(object? sender, TappedEventArgs e)
 {
     try
     {
@@ -519,12 +519,24 @@ private void OnAlertTapped(object? sender, TappedEventArgs e)
             return;
         }
 
-        // Scroll to the call so the user can see it in context.
-        try { ScrollToAddressCall(resolved); } catch { }
+        // Select the alert's view now. A queued recording only acquires a
+        // scroll target when its first native playback starts.
+        ScrollToAddressCall(resolved);
+        var pending = !_viewModel.Calls.Contains(resolved);
+        if (pending)
+            _viewModel.LiveCardPresented += RevealSelection;
+        try { await _viewModel.PlayFromAddressAlertAsync(resolved); }
+        finally
+        {
+            if (pending)
+                _viewModel.LiveCardPresented -= RevealSelection;
+        }
 
-	        // Address alert taps should not derail the live queue anchor.
-	        // Play the selected call, then let the queue continue from where it was.
-	        _ = _viewModel.PlayFromAddressAlertAsync(resolved);
+        void RevealSelection(CallItem started)
+        {
+            if (_handlersAttached && ReferenceEquals(started, resolved))
+                ScrollToAddressCall(started);
+        }
     }
     catch
     {

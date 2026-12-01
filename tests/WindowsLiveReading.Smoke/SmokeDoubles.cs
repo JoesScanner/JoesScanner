@@ -4,11 +4,16 @@ namespace JoesScanner.Models
     {
         private string _transcription = transcript;
         internal Guid? ServerId { get; init; }
-        public CallCardMetadata CardMetadata { get; } = new()
+        public CallCardMetadata CardMetadata { get; private set; } = new()
         {
             Timestamp = DateTime.Today.AddHours(18), System = "County", Talkgroup = "Dispatch",
             Site = "North", Radio = "Engine 12", DurationSeconds = 12.1
         };
+        internal void SetDuration(double seconds)
+        {
+            CardMetadata = CardMetadata with { DurationSeconds = seconds };
+            OnPropertyChanged(nameof(CardMetadata));
+        }
         public bool CanFavorite => true;
         public string FavoriteGlyph => "★";
         public string FavoriteAction => "Remove Favorite";

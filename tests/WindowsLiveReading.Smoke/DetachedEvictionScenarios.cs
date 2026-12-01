@@ -192,7 +192,7 @@ internal sealed partial class LiveReadingSmokeApplication
         void Admit()
         {
             var card = Recording(true);
-            LiveCallDisplay.InsertCard(calls, card, 0, null);
+            LiveCallDisplay.Prepend(calls, card);
             display.RecordVisibleAdmission(card);
         }
     }

@@ -308,7 +308,7 @@
 
                                 <VerticalStackLayout Spacing="0">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                        <VerticalStackLayout Grid.Column="0" Spacing="2">
+                                        <VerticalStackLayout Spacing="2">
                                             <controls:CallCardMetadataLabel
                                                 Metadata="{Binding CardMetadata}"
                                                 CardLayout="{Binding CallCardOptions.Layout, Source={x:Reference Page}, x:DataType=views:MainPage}"
@@ -325,8 +325,13 @@
                                                 LineBreakMode="WordWrap"
                                                 TextColor="{AppThemeBinding Light=#4b5563, Dark=#9ca3af}" />
                                         </VerticalStackLayout>
-
-                                        <HorizontalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Start">
+                                        <HorizontalStackLayout Grid.Column="1" Spacing="4" HorizontalOptions="End" VerticalOptions="Start">
+                                            <Label
+                                                Text="M"
+                                                FontSize="{OnPlatform WinUI=9, MacCatalyst=9, Android=8, iOS=8}"
+                                                FontAutoScalingEnabled="False"
+                                                TextColor="#dc2626"
+                                                IsVisible="{Binding IsMutedByFilter}" />
                                             <Button Text="{Binding FavoriteGlyph}" Clicked="OnFavoriteCallClicked"
                                                     AutomationId="ToggleCallFavorite" IsVisible="{Binding CanFavorite}"
                                                     TextColor="{AppThemeBinding Light=#4b5563, Dark=#facc15}"
@@ -335,164 +340,162 @@
                                                     MinimumHeightRequest="28" MinimumWidthRequest="30"
                                                     HeightRequest="28" WidthRequest="30" Padding="0"
                                                     FontSize="16" BackgroundColor="Transparent" />
-                                            <Label
-                                                Text="M"
-                                                FontSize="{OnPlatform WinUI=9, MacCatalyst=9, Android=8, iOS=8}"
-                                                FontAutoScalingEnabled="False"
-                                                TextColor="#dc2626"
-                                                IsVisible="{Binding IsMutedByFilter}" />
-                                            <controls:CallCardDurationLabel
-                                                Metadata="{Binding CardMetadata}"
-                                                CardLayout="{Binding CallCardOptions.Layout, Source={x:Reference Page}, x:DataType=views:MainPage}"
-                                                FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
-                                                FontAutoScalingEnabled="False"
-                                                TextColor="{AppThemeBinding Light=#4b5563, Dark=#9ca3af}" />
                                         </HorizontalStackLayout>
                                     </Grid>
-
-                                    <controls:LiveTranscriptLabel
-                                        Loaded="OnLiveTranscriptLoaded"
-                                        Unloaded="OnLiveTranscriptUnloaded"
-                                        Margin="0,2,0,0"
-                                        FontSize="{OnPlatform WinUI=12, MacCatalyst=12, Android=11, iOS=11}"
-                                        FontAutoScalingEnabled="False"
-                                        LineBreakMode="WordWrap"
-                                        TextColor="{AppThemeBinding Light=#374151, Dark=#e5e7eb}"
-                                        Text="{Binding TranscriptionDisplay}" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <VerticalStackLayout Spacing="0">
+                                            <controls:LiveTranscriptLabel
+                                                Loaded="OnLiveTranscriptLoaded"
+                                                Unloaded="OnLiveTranscriptUnloaded"
+                                                Margin="0,2,0,0"
+                                                FontSize="{OnPlatform WinUI=12, MacCatalyst=12, Android=11, iOS=11}"
+                                                FontAutoScalingEnabled="False"
+                                                LineBreakMode="WordWrap"
+                                                TextColor="{AppThemeBinding Light=#374151, Dark=#e5e7eb}"
+                                                Text="{Binding TranscriptionDisplay}" />
 
                                     
-                                    <!-- Address detection -->
-                                    <Grid
-                                        Margin="0,2,0,0"
-                                        ColumnDefinitions="Auto,Auto"
-                                        RowDefinitions="Auto"
-                                        IsVisible="{Binding HasDetectedAddress}">
+                                            <!-- Address detection -->
+                                            <Grid
+                                                Margin="0,2,0,0"
+                                                ColumnDefinitions="Auto,Auto"
+                                                RowDefinitions="Auto"
+                                                IsVisible="{Binding HasDetectedAddress}">
 
-                                        <Label
-                                            Grid.Column="0"
-                                            FontSize="{OnPlatform WinUI=11, MacCatalyst=11, Android=10, iOS=10}"
-                                            FontAutoScalingEnabled="False"
-                                            MaxLines="2"
-                                            LineBreakMode="TailTruncation"
-                                            TextColor="{AppThemeBinding Light=#2563eb, Dark=#60a5fa}"
-                                            TextDecorations="Underline"
-                                            Text="{Binding DetectedAddress}">
-                                            <Label.GestureRecognizers>
-                                                <TapGestureRecognizer
-                                                    Tapped="OnDetectedAddressTapped"
-                                                    CommandParameter="{Binding .}" />
-                                            </Label.GestureRecognizers>
-                                        </Label>
+                                                <Label
+                                                    Grid.Column="0"
+                                                    FontSize="{OnPlatform WinUI=11, MacCatalyst=11, Android=10, iOS=10}"
+                                                    FontAutoScalingEnabled="False"
+                                                    MaxLines="2"
+                                                    LineBreakMode="TailTruncation"
+                                                    TextColor="{AppThemeBinding Light=#2563eb, Dark=#60a5fa}"
+                                                    TextDecorations="Underline"
+                                                    Text="{Binding DetectedAddress}">
+                                                    <Label.GestureRecognizers>
+                                                        <TapGestureRecognizer
+                                                            Tapped="OnDetectedAddressTapped"
+                                                            CommandParameter="{Binding .}" />
+                                                    </Label.GestureRecognizers>
+                                                </Label>
 
-                                        <Label
-                                            Grid.Column="1"
-                                            Margin="8,0,0,0"
-                                            VerticalTextAlignment="Center"
+                                                <Label
+                                                    Grid.Column="1"
+                                                    Margin="8,0,0,0"
+                                                    VerticalTextAlignment="Center"
+                                                    FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
+                                                    FontAutoScalingEnabled="False"
+                                                    TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
+                                                    LineBreakMode="NoWrap"
+                                                    MaxLines="1"
+                                                    Text="{Binding DetectedAddressConfidencePercent, StringFormat='{0}%'}" />
+                                            </Grid>
+
+        <!-- what3words -->
+                                            <VerticalStackLayout
+                                                Margin="0,2,0,0"
+                                                Spacing="1"
+                                                IsVisible="{Binding HasWhat3WordsAddress}">
+
+                                                <VerticalStackLayout.Triggers>
+                                                    <DataTrigger
+                                                        TargetType="VerticalStackLayout"
+                                                        Binding="{Binding Source={x:Reference Page}, Path=BindingContext.What3WordsLinksEnabled}"
+                                                        Value="False">
+                                                        <Setter Property="IsVisible" Value="False" />
+                                                    </DataTrigger>
+                                                </VerticalStackLayout.Triggers>
+
+                                                <Label
+                                                    FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
+                                                    FontAutoScalingEnabled="False"
+                                                    TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
+                                                    LineBreakMode="NoWrap"
+                                                    MaxLines="1"
+                                                    Text="what3words" />
+
+                                        
+                                                <HorizontalStackLayout Spacing="10">
+                                                    <Label
+                                                        FontSize="{OnPlatform WinUI=11, MacCatalyst=11, Android=10, iOS=10}"
+                                                        FontAutoScalingEnabled="False"
+                                                        MaxLines="1"
+                                                        LineBreakMode="TailTruncation"
+                                                        TextColor="{AppThemeBinding Light=#2563eb, Dark=#60a5fa}"
+                                                        TextDecorations="Underline"
+                                                        Text="{Binding What3WordsAddress}">
+                                                        <Label.GestureRecognizers>
+                                                            <TapGestureRecognizer
+                                                                Tapped="OnWhat3WordsTapped"
+                                                                CommandParameter="{Binding .}" />
+                                                        </Label.GestureRecognizers>
+                                                    </Label>
+
+                                                    <Label
+                                                        FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
+                                                        FontAutoScalingEnabled="False"
+                                                        TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
+                                                        TextDecorations="Underline"
+                                                        VerticalOptions="Center"
+                                                        Text="Copy">
+                                                        <Label.GestureRecognizers>
+                                                            <TapGestureRecognizer
+                                                                Tapped="OnWhat3WordsCopyTapped"
+                                                                CommandParameter="{Binding .}" />
+                                                        </Label.GestureRecognizers>
+                                                    </Label>
+                                                </HorizontalStackLayout>
+
+
+                                        
+                                                <HorizontalStackLayout
+                                                    IsVisible="{Binding HasWhat3WordsCoordinates}"
+                                                    Spacing="10">
+
+                                                    <Label
+                                                        FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
+                                                        FontAutoScalingEnabled="False"
+                                                        TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
+                                                        LineBreakMode="NoWrap"
+                                                        MaxLines="1"
+                                                        Text="{Binding What3WordsCoordinatesText}" />
+
+                                                    <Label
+                                                        FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
+                                                        FontAutoScalingEnabled="False"
+                                                        TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
+                                                        TextDecorations="Underline"
+                                                        VerticalOptions="Center"
+                                                        Text="Copy coords">
+                                                        <Label.GestureRecognizers>
+                                                            <TapGestureRecognizer
+                                                                Tapped="OnWhat3WordsCoordsCopyTapped"
+                                                                CommandParameter="{Binding .}" />
+                                                        </Label.GestureRecognizers>
+                                                    </Label>
+
+                                                </HorizontalStackLayout>
+
+
+                                            </VerticalStackLayout>
+        <!-- Debug or error info -->
+                                            <Label
+                                                Margin="0,2,0,0"
+                                                FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
+                                                FontAutoScalingEnabled="False"
+                                                LineBreakMode="WordWrap"
+                                                MaxLines="3"
+                                                TextColor="{AppThemeBinding Light=#b91c1c, Dark=#fecaca}"
+                                                IsVisible="{Binding HasDebugInfo}"
+                                                Text="{Binding DebugInfo}" />
+                                        </VerticalStackLayout>
+                                        <controls:CallCardDurationLabel Grid.Column="1"
+                                            HorizontalOptions="End" VerticalOptions="End"
+                                            Metadata="{Binding CardMetadata}"
+                                            CardLayout="{Binding CallCardOptions.Layout, Source={x:Reference Page}, x:DataType=views:MainPage}"
                                             FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
                                             FontAutoScalingEnabled="False"
-                                            TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
-                                            LineBreakMode="NoWrap"
-                                            MaxLines="1"
-                                            Text="{Binding DetectedAddressConfidencePercent, StringFormat='{0}%'}" />
+                                            TextColor="{AppThemeBinding Light=#4b5563, Dark=#9ca3af}" />
                                     </Grid>
-
-<!-- what3words -->
-                                    <VerticalStackLayout
-                                        Margin="0,2,0,0"
-                                        Spacing="1"
-                                        IsVisible="{Binding HasWhat3WordsAddress}">
-
-                                        <VerticalStackLayout.Triggers>
-                                            <DataTrigger
-                                                TargetType="VerticalStackLayout"
-                                                Binding="{Binding Source={x:Reference Page}, Path=BindingContext.What3WordsLinksEnabled}"
-                                                Value="False">
-                                                <Setter Property="IsVisible" Value="False" />
-                                            </DataTrigger>
-                                        </VerticalStackLayout.Triggers>
-
-                                        <Label
-                                            FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
-                                            FontAutoScalingEnabled="False"
-                                            TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
-                                            LineBreakMode="NoWrap"
-                                            MaxLines="1"
-                                            Text="what3words" />
-
-                                        
-                                        <HorizontalStackLayout Spacing="10">
-                                            <Label
-                                                FontSize="{OnPlatform WinUI=11, MacCatalyst=11, Android=10, iOS=10}"
-                                                FontAutoScalingEnabled="False"
-                                                MaxLines="1"
-                                                LineBreakMode="TailTruncation"
-                                                TextColor="{AppThemeBinding Light=#2563eb, Dark=#60a5fa}"
-                                                TextDecorations="Underline"
-                                                Text="{Binding What3WordsAddress}">
-                                                <Label.GestureRecognizers>
-                                                    <TapGestureRecognizer
-                                                        Tapped="OnWhat3WordsTapped"
-                                                        CommandParameter="{Binding .}" />
-                                                </Label.GestureRecognizers>
-                                            </Label>
-
-                                            <Label
-                                                FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
-                                                FontAutoScalingEnabled="False"
-                                                TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
-                                                TextDecorations="Underline"
-                                                VerticalOptions="Center"
-                                                Text="Copy">
-                                                <Label.GestureRecognizers>
-                                                    <TapGestureRecognizer
-                                                        Tapped="OnWhat3WordsCopyTapped"
-                                                        CommandParameter="{Binding .}" />
-                                                </Label.GestureRecognizers>
-                                            </Label>
-                                        </HorizontalStackLayout>
-
-
-                                        
-                                        <HorizontalStackLayout
-                                            IsVisible="{Binding HasWhat3WordsCoordinates}"
-                                            Spacing="10">
-
-                                            <Label
-                                                FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
-                                                FontAutoScalingEnabled="False"
-                                                TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
-                                                LineBreakMode="NoWrap"
-                                                MaxLines="1"
-                                                Text="{Binding What3WordsCoordinatesText}" />
-
-                                            <Label
-                                                FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
-                                                FontAutoScalingEnabled="False"
-                                                TextColor="{AppThemeBinding Light=#6b7280, Dark=#9ca3af}"
-                                                TextDecorations="Underline"
-                                                VerticalOptions="Center"
-                                                Text="Copy coords">
-                                                <Label.GestureRecognizers>
-                                                    <TapGestureRecognizer
-                                                        Tapped="OnWhat3WordsCoordsCopyTapped"
-                                                        CommandParameter="{Binding .}" />
-                                                </Label.GestureRecognizers>
-                                            </Label>
-
-                                        </HorizontalStackLayout>
-
-
-                                    </VerticalStackLayout>
-<!-- Debug or error info -->
-                                    <Label
-                                        Margin="0,2,0,0"
-                                        FontSize="{OnPlatform WinUI=10, MacCatalyst=10, Android=9, iOS=9}"
-                                        FontAutoScalingEnabled="False"
-                                        LineBreakMode="WordWrap"
-                                        MaxLines="3"
-                                        TextColor="{AppThemeBinding Light=#b91c1c, Dark=#fecaca}"
-                                        IsVisible="{Binding HasDebugInfo}"
-                                        Text="{Binding DebugInfo}" />
                                 </VerticalStackLayout>
                             </Border>
                         </DataTemplate>

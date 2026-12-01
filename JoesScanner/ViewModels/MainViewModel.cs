@@ -20,7 +20,6 @@ namespace JoesScanner.ViewModels
         // View hint: "Jump to live" is a user action and should force the main queue list
         // to visually snap back to the newest call even if the user had scrolled into history.
         public event Action? RequestJumpToLiveScroll;
-        internal event Action<CallItem>? LiveCardAdmitted;
 
         private const string AppleIosTestAccountEmail = "iostest@joesscanner.com";
         private const string AppleIosTestAccountEmailLegacy = "iostest@jeosscanner.com";
@@ -137,9 +136,6 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 OnPropertyChanged();
             }
         }
-
-        // Live collection of calls shown in the UI.
-        public ObservableCollection<CallItem> Calls { get; } = new();
 
         public ObservableCollection<CallItem> AddressAlerts { get; } = new();
         public bool HasAddressAlerts => AddressAlerts.Count > 0;
@@ -701,6 +697,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 {
                     _changingHostedAccount = true;
                     _connections.Retire(profile => RequiresHostedAccount(profile.Endpoint));
+                    _recentObservations.RemoveAll(call => call.RecordingAccess?.Protected == true);
                     foreach (var call in Calls.Where(call => call.RecordingAccess?.Protected == true).ToArray())
                         Calls.Remove(call);
                     foreach (var call in AddressAlerts.Where(call => call.RecordingAccess?.Protected == true).ToArray())
@@ -1220,7 +1217,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 {
                     if (!IsCurrentLiveScope(durable))
                         return;
-                    if (durable.FindCard(Calls, ActiveLiveCard, notification.Id) is { } card &&
+                    if (durable.FindCard(KnownLiveCards(), _currentPlayingCall, notification.Id) is { } card &&
                         (!call.IsOrderingUpdate || !ReferenceEquals(card.LiveState, notification)))
                         ApplyLiveUpdate(notification, existing: card);
                     if (observation.PlaybackChanged)
@@ -1246,7 +1243,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 if (!IsCurrentLiveScope(durable) || saved.IsRecoveryBacklog)
                     return;
 
-                var existing = durable.FindCard(Calls, ActiveLiveCard, incoming.Id);
+                var existing = durable.FindCard(KnownLiveCards(), _currentPlayingCall, incoming.Id);
                 // The first HTTP snapshot is already in History. It can update a
                 // card still on screen when that recorder was disabled and re-enabled.
                 if (call.IsListeningBaseline && existing == null)
@@ -1282,11 +1279,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 }
                 catch { }
 
-                if (InsertLiveCardInDisplayOrder(call) && saved.FirstAdmission)
-                {
-                    try { LiveCardAdmitted?.Invoke(call); }
-                    catch (Exception ex) { AppLog.DebugWriteLine(() => $"Live display observer failed ({ex.GetType().Name})."); }
-                }
+                RememberObservation(call);
                 TotalCallsInserted++;
                 LastQueueEvent = $"Inserted call at {DateTime.Now:T}";
                 UpdateQueueDerivedState();
@@ -1398,7 +1391,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
 		}
 
 		public CallItem? ResolveCallForAddressAlert(CallItem alertItem) =>
-            RecordingIdentity.Find(Calls, alertItem);
+            RecordingIdentity.Find(KnownLiveCards(), alertItem);
 
 		private Task OnToggleAudioAsync()
 		{
@@ -1494,52 +1487,6 @@ private static string SpeedStepToLabel(double step)
         _ => "1x"
     };
 }
-        private CallItem ResolveDurableCard(DurableLiveQueue.Run durable, DurableLiveQueue.Recording row, CallItem? capturedReplay = null)
-        {
-            bool Matches(CallItem? item) => durable.MatchesCard(item, row.Id);
-
-            var card = Calls.FirstOrDefault(Matches);
-            if (card == null)
-            {
-                card = Matches(capturedReplay) ? capturedReplay :
-                    Matches(_currentPlayingCall) ? _currentPlayingCall :
-                    Matches(_retryPlaybackCall) ? _retryPlaybackCall :
-                    Matches(_lastPlayedCall) ? _lastPlayedCall : null;
-            }
-            if (card == null)
-                return row.ToCallItem(durable.Server, durable.ServerId);
-
-            card.LiveArrivalSequence = row.ArrivalSequence;
-            card.LiveAudioRevision = row.AudioRevision;
-            card.LivePlaybackOwner = durable.Owner;
-            if (row.Snapshot is { } snapshot && card.LiveState is { } state)
-            {
-                state.Observe(snapshot, 0);
-                card.ApplyLiveUpdate();
-            }
-            return card;
-        }
-
-        private void ShowDurableCard(CallItem card)
-        {
-            if (!Calls.Contains(card) && ScopeOf(card) is { } scope && scope.FindCard(Calls, null, card.BackendId) == null)
-                InsertLiveCardInDisplayOrder(card);
-        }
-
-        private bool InsertLiveCardInDisplayOrder(CallItem card)
-        {
-            var index = 0;
-            while (index < Calls.Count && CompareCardOrder(Calls[index], card) >= 0)
-                index++;
-            var shouldPrune = Calls.Count == MaxCallsToKeep;
-            if (!LiveCallDisplay.InsertCard(Calls, card, index, _currentPlayingCall))
-                return false;
-            if (shouldPrune)
-                PurgeStaleAddressAlerts();
-            UpdateQueueDerivedState();
-            return true;
-        }
-
         private static int CompareCardOrder(CallItem left, CallItem right)
         {
             if (left.RecordingTimeUtc is not { } leftTime || right.RecordingTimeUtc is not { } rightTime)
@@ -1894,7 +1841,7 @@ private static string SpeedStepToLabel(double step)
             }
         }
 
-        private List<CallItem> SnapshotLiveCalls() => Calls.ToList();
+        private List<CallItem> SnapshotLiveCalls() => KnownLiveCards().ToList();
 
         private void ApplyLiveUpdate(LiveCallState state, CallItem existing, CallItem? update = null)
         {
@@ -2083,7 +2030,7 @@ public void DismissAddressAlert(CallItem call)
         {
             try
             {
-                foreach (var call in Calls)
+                foreach (var call in KnownLiveCards())
                 {
                     var hadAddress = call.HasDetectedAddress;
                     try { _addressDetectionService.Apply(call); } catch { }
@@ -2230,7 +2177,7 @@ public void DismissAddressAlert(CallItem call)
 				{
 					try
 					{
-						var match = Calls.FirstOrDefault(c =>
+						var match = KnownLiveCards().FirstOrDefault(c =>
 							!string.IsNullOrWhiteSpace(c.AudioUrl)
 							&& string.Equals(c.AudioUrl, audioUrl, StringComparison.OrdinalIgnoreCase));
 
@@ -2269,7 +2216,7 @@ public void DismissAddressAlert(CallItem call)
 		{
 			try
 			{
-				foreach (var c in Calls)
+				foreach (var c in KnownLiveCards())
 					c.IsToneHot = _toneAlertService.IsTalkgroupHot(c.ToneHotKey);
 			}
 			catch

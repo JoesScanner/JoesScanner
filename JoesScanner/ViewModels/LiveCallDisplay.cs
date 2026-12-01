@@ -11,24 +11,8 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
     Func<CallItem, bool>? favorite = null)
 {
     private readonly Dictionary<Guid, ServerProjection> _projections = [];
-    private CallItem? _automatic;
     private readonly ServerProjection _combined = new(calls);
     internal ReadOnlyObservableCollection<CallItem> CombinedCards => _combined.Cards;
-    private CallItem? _manualCard;
-    private HashSet<CallItem>? _cardsAtSelection;
-
-    internal void PinAutomatic(CallItem? active, CallItem? manualCard = null)
-    {
-        if (ReferenceEquals(active, _automatic) && ReferenceEquals(manualCard, _manualCard)) return;
-        if (!ReferenceEquals(manualCard, _manualCard))
-        {
-            _manualCard = manualCard;
-            _cardsAtSelection = manualCard == null ? null : calls.ToHashSet();
-        }
-        _automatic = active;
-        ReconcileProjections();
-        RefreshFavorites();
-    }
 
     private readonly ServerProjection _favorites = new([]);
     private readonly HashSet<CallItem> _observedCards = [];
@@ -98,23 +82,11 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
         {
             projection = new ServerProjection(calls.Where(call => call.ServerId == id));
             _projections.Add(id, projection);
-            Reconcile(projection, calls.Where(card => card.ServerId == id), PinFor(_automatic, recorder: id), PinFor(_manualCard, recorder: id));
         }
         return projection;
     }
 
     internal void ForgetServer(Guid id) => _projections.Remove(id);
-
-    internal CallItem? PinFor(CallItem? active, Guid? recorder = null, bool favoritesOnly = false)
-    {
-        if (active == null)
-            return null;
-        if (recorder is { } id && (active.ServerId != id || !_servers.Contains(id)))
-            return null;
-        if (favoritesOnly && (active.ServerId is not { } server || !_servers.Contains(server) || favorite?.Invoke(active) != true))
-            return null;
-        return active;
-    }
 
     internal void RecordVisibleAdmission(CallItem card)
     {
@@ -191,27 +163,12 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
                 valid.Add(card);
         }
 
-        Reconcile(_favorites, valid, PinFor(_automatic, favoritesOnly: true), PinFor(_manualCard, favoritesOnly: true));
+        Reconcile(_favorites, valid);
     }
 
-    private void Reconcile(ServerProjection projection, IEnumerable<CallItem> source, CallItem? active, CallItem? manual = null)
+    private static void Reconcile(ServerProjection projection, IEnumerable<CallItem> source)
     {
         var wanted = source.ToList();
-        if (manual != null && !wanted.Contains(manual) && _cardsAtSelection != null)
-        {
-            // Keep the tapped slot relative to the cards already on screen. Later
-            // arrivals go above a manual selection just as in the ordinary list.
-            var index = wanted.FindIndex(_cardsAtSelection.Contains);
-            if (index < 0) index = wanted.Count;
-            if (index < CardLimit) wanted.Insert(index, manual);
-            if (wanted.Count > CardLimit) wanted.RemoveAt(CardLimit);
-        }
-        if (active != null && !ReferenceEquals(active, manual))
-        {
-            wanted.Remove(active);
-            wanted.Insert(0, active);
-            if (wanted.Count > CardLimit) wanted.RemoveAt(CardLimit);
-        }
         var current = projection.Items;
         var members = wanted.ToHashSet();
         for (var i = current.Count - 1; i >= 0; i--)
@@ -220,10 +177,6 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
                 projection.Reader.ForgetCard(current[i]);
                 current.RemoveAt(i);
             }
-        // Restore a former pin with one native move, even near the 500-card limit.
-        if (current.Count > 0 && wanted.IndexOf(current[0]) is var home && home > 0 &&
-            wanted.Count > 1 && current.Count > 1 && ReferenceEquals(current[1], wanted[0]))
-            current.Move(0, Math.Min(home, current.Count - 1));
         for (var i = 0; i < wanted.Count; i++)
         {
             if (i < current.Count && ReferenceEquals(current[i], wanted[i])) continue;
@@ -236,9 +189,9 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
 
     private void ReconcileProjections()
     {
-        Reconcile(_combined, calls, _automatic, _manualCard);
+        Reconcile(_combined, calls);
         foreach (var (id, projection) in _projections)
-            Reconcile(projection, calls.Where(card => card.ServerId == id), PinFor(_automatic, recorder: id), PinFor(_manualCard, recorder: id));
+            Reconcile(projection, calls.Where(card => card.ServerId == id));
     }
 
     private void OnCallsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -251,21 +204,11 @@ internal sealed class LiveCallDisplay(ObservableCollection<CallItem> calls, bool
 
     // This only evicts a display reference. The durable queue, including rows
     // without visible cards, retains its own lifetime and arrival order.
-    internal static bool InsertCard(ObservableCollection<CallItem> visible, CallItem card, int index, CallItem? playing)
+    internal static void Prepend(ObservableCollection<CallItem> visible, CallItem card)
     {
-        if (index >= CardLimit || visible.Contains(card))
-            return false;
         if (visible.Count == CardLimit)
-        {
-            var oldest = visible.Count - 1;
-            if (ReferenceEquals(visible[oldest], playing))
-                oldest--;
-            if (index > oldest)
-                return false;
-            visible.RemoveAt(oldest);
-        }
-        visible.Insert(index, card);
-        return true;
+            visible.RemoveAt(CardLimit - 1);
+        visible.Insert(0, card);
     }
 
     private sealed class ServerProjection

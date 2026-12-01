@@ -38,6 +38,7 @@ internal sealed partial class LiveReadingSmokeApplication : Application
         {
             try
             {
+                await RunCaseAsync("Call card corners", () => ExerciseCardCornersAsync(window));
                 await RunCaseAsync("Combined", () => ExerciseProjectionAsync(window, favorites: false));
                 await RunCaseAsync("Favorites", () => ExerciseProjectionAsync(window, favorites: true));
                 foreach (var theme in new[] { AppTheme.Light, AppTheme.Dark })
@@ -151,19 +152,6 @@ internal sealed partial class LiveReadingSmokeApplication : Application
                 "Showing the recorder New Calls pill moved the absolute reading surface.");
             Console.WriteLine($"PASS Recorder indicator uses the production pill and kept list Y at {readingOrigin:0.0} DIPs, " +
                 $"screen list/card={screenOrigin}/{screenCard} physical px");
-
-            var origin = WindowTop(native);
-            var viewportHeight = native.ViewportHeight;
-            var active = new CallItem("Active recording outside the display window.") { ServerId = _north };
-            display.PinAutomatic(active);
-            await WaitForAsync(() => reader.Cards[0] == active && AtAnchor() && !reader.HasQueuedUpdate,
-                "automatic pin and reading anchor");
-            Check(SameViewport() && reader.UnseenCount == 5, "Pinning changed the reading surface or New Calls.");
-            display.PinAutomatic(null);
-            await WaitForAsync(() => !reader.Cards.Contains(active) && AtAnchor() && !reader.HasQueuedUpdate,
-                "unpinned chronological projection and reading anchor");
-            Check(SameViewport() && reader.UnseenCount == 5, "Unpinning changed the reading surface or New Calls.");
-            Console.WriteLine($"PASS Native Windows pin appearance and removal kept the viewport at {origin:0.0} DIPs and New Calls (5)");
 
             var transcript = realized.Single(label => ReferenceEquals(label.BindingContext, anchor.Card));
             Check(transcript.IsInVisibleList() && transcript.BackgroundColor?.Alpha is null or 0,
@@ -310,8 +298,6 @@ internal sealed partial class LiveReadingSmokeApplication : Application
 
             bool AtAnchor() => CardTop(list, native, reader.IndexOf(anchor.Card)) is { } top &&
                 Math.Abs(top - originalTop) <= 1.5;
-            bool SameViewport() => Math.Abs(WindowTop(native) - origin) < 0.5 &&
-                Math.Abs(native.ViewportHeight - viewportHeight) < 0.5;
         }
         finally
         {

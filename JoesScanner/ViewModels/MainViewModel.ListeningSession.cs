@@ -71,6 +71,7 @@ public partial class MainViewModel
         Interlocked.Increment(ref _audioToggleSerial);
         _livePause = new();
         LiveDisplayGeneration++;
+        _recentObservations.Clear();
         Calls.Clear();
         AddressAlerts.Clear();
         _hiddenAddressAlerts.Clear();

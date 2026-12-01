@@ -45,9 +45,9 @@ internal static partial class IntelligentLivePlaybackTests
         live.AudioIdentityForTest = card => (card.ServerId == ServerA ? "A/" : "B/") + card.BackendId;
         live.PlaybackSpeedStep = 1;
         live.PlaybackOptionsForTest = Defaults with { WarningThreshold = 2, JumpThreshold = 3 };
-        await live.AddForTestAsync("same-id", serverId: ServerA, talkgroup: "101", recordedAt: Now.AddMinutes(5));
+        await live.AddForTestAsync("same-id", serverId: ServerA, talkgroup: "101", recordedAt: Now.AddMinutes(5), previouslyPlayed: true);
         await live.AddForTestAsync("ordinary-old", serverId: ServerB, talkgroup: "101", recordedAt: Now);
-        await live.AddForTestAsync("same-id", serverId: ServerB, talkgroup: "202", recordedAt: Now.AddMinutes(-5));
+        await live.AddForTestAsync("same-id", serverId: ServerB, talkgroup: "202", recordedAt: Now.AddMinutes(-5), previouslyPlayed: true);
         await live.AddForTestAsync("ordinary-newer", serverId: ServerA, talkgroup: "303");
 
         var entered = LiveHistoryHandoffTests.Signal();
@@ -84,8 +84,8 @@ internal static partial class IntelligentLivePlaybackTests
     {
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"), (ServerB, "2"));
-        await live.AddForTestAsync("selected", talkgroup: "1");
-        await live.AddForTestAsync("completed-shown", serverId: ServerB, talkgroup: "2");
+        await live.AddForTestAsync("selected", talkgroup: "1", previouslyPlayed: true);
+        await live.AddForTestAsync("completed-shown", serverId: ServerB, talkgroup: "2", previouslyPlayed: true);
         await live.AddForTestAsync("completed-offscreen", serverId: ServerB, talkgroup: "2", visible: false);
         await live.AddForTestAsync("completed-ordinary", talkgroup: "3");
         await live.AddForTestAsync("pending-tail", talkgroup: "1");
@@ -123,7 +123,7 @@ internal static partial class IntelligentLivePlaybackTests
     {
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"));
-        await live.AddForTestAsync("selected-muted", talkgroup: "1");
+        await live.AddForTestAsync("selected-muted", talkgroup: "1", previouslyPlayed: true);
         await live.AddForTestAsync("muted", talkgroup: "1");
         await live.AddForTestAsync("disabled", talkgroup: "1");
         await live.AddForTestAsync("unavailable", talkgroup: "1", audio: false);
@@ -166,7 +166,7 @@ internal static partial class IntelligentLivePlaybackTests
     {
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"), (ServerA, "2"), (ServerB, "4"));
-        await live.AddForTestAsync("now-playing", talkgroup: "1");
+        await live.AddForTestAsync("now-playing", talkgroup: "1", previouslyPlayed: true);
         await live.AddForTestAsync("removed", talkgroup: "2");
         await live.AddForTestAsync("added-completed", talkgroup: "3");
         await live.MarkCompletedForTestAsync("added-completed");
@@ -200,7 +200,7 @@ internal static partial class IntelligentLivePlaybackTests
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"));
         foreach (var id in new[] { "playing", "fail", "obsolete", "newest", "tail" })
-            await live.AddForTestAsync(id, talkgroup: "1");
+            await live.AddForTestAsync(id, talkgroup: "1", previouslyPlayed: true);
         var entered = LiveHistoryHandoffTests.Signal();
         var holdCurrent = LiveHistoryHandoffTests.Signal();
         var preparingOld = LiveHistoryHandoffTests.Signal();
@@ -242,7 +242,7 @@ internal static partial class IntelligentLivePlaybackTests
     {
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"));
-        await live.AddForTestAsync("selected", talkgroup: "1");
+        await live.AddForTestAsync("selected", talkgroup: "1", previouslyPlayed: true);
         await live.AddForTestAsync("retired-favorite", talkgroup: "1");
         await live.AddForTestAsync("newest-ordinary", talkgroup: "2");
         var delayed = live.HoldNextSelection();
@@ -276,8 +276,8 @@ internal static partial class IntelligentLivePlaybackTests
         var player = new HandoffAudio();
         var live = await OpenFavoritesAsync(path, player, (ServerA, "1"));
         await live.SetAudioForTestAsync(false);
-        await live.AddForTestAsync("first", talkgroup: "1");
-        await live.AddForTestAsync("second", talkgroup: "1");
+        await live.AddForTestAsync("first", talkgroup: "1", previouslyPlayed: true);
+        await live.AddForTestAsync("second", talkgroup: "1", previouslyPlayed: true);
         await live.PressVisibleCardForTestAsync(live.CardForTest("first")).WaitAsync(FavoritesTimeout);
         Check(player.Completed.SequenceEqual(["first"]) && !live.IsAudioEnabledForTest,
             "Running Favorites with Audio Off must play just the explicit selection.");
@@ -305,7 +305,7 @@ internal static partial class IntelligentLivePlaybackTests
         await initialRead.Reached.Task.WaitAsync(FavoritesTimeout);
         initialRead.Return.SetResult();
         await live.ResumedQueue.WaitAsync(FavoritesTimeout);
-        await live.AddForTestAsync("selected", talkgroup: "1");
+        await live.AddForTestAsync("selected", talkgroup: "1", previouslyPlayed: true);
         await live.AddForTestAsync("old-favorite", serverId: ServerB, talkgroup: "2");
 
         var entered = LiveHistoryHandoffTests.Signal();

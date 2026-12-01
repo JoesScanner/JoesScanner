@@ -57,9 +57,6 @@ public partial class MainViewModel
 
         var card = ResolveLivePlaybackCard(next, traversal);
         card.IsCompletedReplay = next.Row.Row.IsCompletedReplay;
-        // Keep filtered and stale candidates out of the native owner even when
-        // a rule changes after the journal snapshot has been read.
-        ShowDurableCard(card);
         return (card, next.Choice);
     }
 
@@ -215,7 +212,7 @@ public partial class MainViewModel
             return predicted.Where(row => IsCurrentLiveScope(row.Scope)).Select(row =>
             {
                 // Read an in-memory signed URL when available without modifying cards.
-                var card = Calls.FirstOrDefault(item => item.LiveArrivalSequence == row.Row.ArrivalSequence &&
+                var card = KnownLiveCards().FirstOrDefault(item => item.LiveArrivalSequence == row.Row.ArrivalSequence &&
                     item.ServerId == row.Scope.ServerId && row.Scope.Owns(item.RecordingAccess)) ??
                     row.Row.ToCallItem(row.Scope.Server, row.Scope.ServerId);
                 return new LiveAudioPreloader.Candidate(row.Row.ArrivalSequence, async preloadToken =>

@@ -103,7 +103,8 @@ internal static class MobileInterruptionIntegrationTests
         resume.SetResult();
         await worker.WaitAsync(Timeout);
         Check(restartPositions.SequenceEqual([0, 0]) && player.Completed.SequenceEqual(["thirty-second-call", "next-recording"]) &&
-            commits == 2 && live.OpenedTransportsForTest == 2,
+            commits == 2 && live.OpenedTransportsForTest == 2 &&
+            live.VisibleCallIdsForContractTest.SequenceEqual(["next-recording", "thirty-second-call"]),
             "The clip restarts at zero, advances once, and leaves both recorders connected.");
         await live.StopForTestAsync();
         Console.WriteLine("PASS A 30-second clip interrupted at 12 seconds by a two-minute call and overlapping focus restarts once at zero and cancels preloading");
@@ -132,7 +133,7 @@ internal static class MobileInterruptionIntegrationTests
         await live.SignalInterruptionForTestAsync(LiveInterruptionSource.NativeAudio, false).WaitAsync(Timeout);
         await worker.WaitAsync(Timeout);
         Check(player.Started.SequenceEqual(["interrupted"]) && player.Completed.IsEmpty && live.CallsWaiting == 0 &&
-            live.DisplayedCallsForTest == 3 && live.OpenedTransportsForTest == 2,
+            live.DisplayedCallsForTest == 1 && live.OpenedTransportsForTest == 2,
             "A long interruption must skip both recorders' old audio while preserving cards and transports.");
         await live.AddForTestAsync("new-second", serverId: Second);
         await live.AddForTestAsync("new-first", serverId: First);

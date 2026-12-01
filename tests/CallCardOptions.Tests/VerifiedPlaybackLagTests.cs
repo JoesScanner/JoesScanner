@@ -134,7 +134,7 @@ internal static class VerifiedPlaybackLagTests
         finish.SetResult();
         await playing.WaitAsync(Timeout);
         Check(player.Completed.SequenceEqual(["b-playing", "b-waiting"]) && !await live.IsPendingForTestAsync("a-old-1") &&
-            live.DisplayedCallsForTest == 4, "Only A's verified automatic backlog must be skipped at the boundary.");
+            live.DisplayedCallsForTest == 2, "Only A's verified automatic backlog must be skipped at the boundary.");
         await live.AddForTestAsync("a-fresh", serverId: A);
         await live.StartQueueForTestAsync().WaitAsync(Timeout);
         live.VisibleServerForTest = A;

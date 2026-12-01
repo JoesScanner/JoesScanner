@@ -52,11 +52,11 @@ internal static class JumpVisualNavigationTests
         await live.AddForTestAsync("visible-b", serverId: B);
         live.TrackJumpScrollForTest();
         await live.JumpForTestAsync().WaitAsync(Timeout);
-        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 1 &&
+        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 0 &&
             player.Started.IsEmpty && await live.IsPendingForTestAsync("visible-b", B),
-            "MAN-11: a populated Combined view must navigate when selected A has no audio; B remains pending.");
+            "MAN-11: Combined must navigate when selected A has no audio and B remains pending.");
         await live.StopForTestAsync();
-        Console.WriteLine("PASS MAN-11 selected-recorder audio unavailable, other recorder remains visible and pending");
+        Console.WriteLine("PASS MAN-11 selected-recorder audio unavailable, other recorder remains pending outside the timeline");
     }
 
     private static async Task FavoritesWithoutAudioAsync(string path)
@@ -67,7 +67,7 @@ internal static class JumpVisualNavigationTests
         live.UseFavoritesViewForTest(_ => false);
         live.TrackJumpScrollForTest();
         await live.JumpForTestAsync().WaitAsync(Timeout);
-        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 1 &&
+        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 0 &&
             player.Started.IsEmpty && await live.IsPendingForTestAsync("ordinary", B),
             "MAN-11: an empty Favorites audio source must navigate without playing ordinary audio.");
         await live.StopForTestAsync();
@@ -95,7 +95,7 @@ internal static class JumpVisualNavigationTests
     {
         var player = new HandoffAudio();
         var live = await NewLiveAsync(path, player);
-        await live.AddForTestAsync("already-visible", serverId: A);
+        await live.AddForTestAsync("already-visible", serverId: A, previouslyPlayed: true);
         await live.SetAudioForTestAsync(false);
         live.TrackJumpScrollForTest();
         await live.JumpForTestAsync().WaitAsync(Timeout);
@@ -111,9 +111,10 @@ internal static class JumpVisualNavigationTests
         var player = new HandoffAudio();
         var live = await NewLiveAsync(path, player, LiveAudioSource.Recorder(A));
         await live.AddForTestAsync("no-url", serverId: A, audio: false);
+        live.PrepareForTest = (_, _) => Task.FromException(new IOException("No audio in fixture."));
         live.TrackJumpScrollForTest();
         await live.JumpForTestAsync().WaitAsync(Timeout);
-        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 1,
+        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 0,
             "MAN-11: a missing audio URL must not suppress the visual Jump, regardless of existing audio retry behavior.");
         await live.StopForTestAsync();
         Console.WriteLine("PASS MAN-11 missing recording audio does not block navigation");
@@ -306,10 +307,11 @@ internal static class JumpVisualNavigationTests
         var player = new HandoffAudio();
         var live = await NewLiveAsync(path, player, LiveAudioSource.Recorder(A));
         await live.AddForTestAsync("same-id", serverId: A, audio: false);
+        live.PrepareForTest = (_, _) => Task.FromException(new IOException("No audio in fixture."));
         await live.AddForTestAsync("same-id", serverId: B);
         live.TrackJumpScrollForTest();
         await live.JumpForTestAsync().WaitAsync(Timeout);
-        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 2 &&
+        Check(live.JumpScrollRequestsForTest == 1 && live.DisplayedCallsForTest == 0 &&
             await live.IsPendingForTestAsync("same-id", B),
             "MAN-11: same backend IDs on two recorders must not make B audio eligible for selected A.");
         await live.StopForTestAsync();

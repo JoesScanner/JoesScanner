@@ -55,7 +55,8 @@ namespace JoesScanner.ViewModels
         private readonly TestSettings _settingsService = new();
         private readonly TestFilter _filterService = new();
         private readonly TestCallStream _callStreamService = new();
-        private readonly List<CallItem> Calls = [];
+        private const int MaxCallsToKeep = LiveCallDisplay.CardLimit;
+        private void PurgeStaleAddressAlerts() { }
         private readonly List<CallItem> AddressAlerts = [];
         private readonly List<CallItem> _hiddenAddressAlerts = [];
         private bool HasAddressAlerts => AddressAlerts.Count != 0;
@@ -150,6 +151,11 @@ namespace JoesScanner.ViewModels
             return RefreshFavoriteAudioSourceAsync();
         }
 
+        internal void SeedTimelineForTest(params string[] ids)
+        {
+            foreach (var id in ids) PresentStartedCall(CardForTest(id));
+        }
+
         internal int DisplayedCallsForTest => Calls.Count;
 
         internal async Task ReconnectSecondaryRecorderForTestAsync()
@@ -194,7 +200,7 @@ namespace JoesScanner.ViewModels
         }
 
         internal async Task AddForTestAsync(string id, bool later = false, bool audio = true, bool visible = true,
-            RecordingOrigin origin = RecordingOrigin.Live, Guid? serverId = null, string? talkgroup = null, DateTimeOffset? recordedAt = null)
+            RecordingOrigin origin = RecordingOrigin.Live, Guid? serverId = null, string? talkgroup = null, DateTimeOffset? recordedAt = null, bool previouslyPlayed = false)
         {
             var run = serverId.HasValue && _secondRecorder is { } second && second.ServerId == serverId ? second : _durableRun!;
             var metadata = new CallCardMetadata { SystemId = "SYS", TalkgroupId = talkgroup };
@@ -203,8 +209,12 @@ namespace JoesScanner.ViewModels
             var observation = await _durableQueue.ObserveWithPositionAsync(run, id, recorded,
                 snapshot, default, origin, existingOnly: false, skipAutomatic: !AudioEnabled);
             if (visible && observation.ArrivalSequence is { } arrival)
-                Calls.Insert(0, new DurableLiveQueue.Recording(id, arrival, recorded.UtcTicks, snapshot,
-                    new RecordingAccessContext(origin, run.Protected, run.Account), run.Owner).ToCallItem(run.Server, run.ServerId));
+            {
+                var card = new DurableLiveQueue.Recording(id, arrival, recorded.UtcTicks, snapshot,
+                    new RecordingAccessContext(origin, run.Protected, run.Account), run.Owner).ToCallItem(run.Server, run.ServerId);
+                RememberObservation(card);
+                if (previouslyPlayed) PresentStartedCall(card);
+            }
         }
 
         internal async Task<Func<Task>> HoldPlaybackLagForTestAsync(Guid server, DateTimeOffset since, PlaybackLagEvidence evidence)
@@ -308,7 +318,7 @@ namespace JoesScanner.ViewModels
         internal bool HasInterruptCheckpointForTest => _interruption?.Since.HasValue == true;
         internal Task PressVisibleCardForTestAsync(CallItem item) => PlayVisibleCallAsync(item);
         internal CallItem CardForTest(string id, Guid? recorder = null) =>
-            Calls.Single(card => card.BackendId == id && (recorder == null || card.ServerId == recorder));
+            KnownLiveCards().Single(card => card.BackendId == id && (recorder == null || card.ServerId == recorder));
         internal void EvictCardForTest(CallItem card) => Calls.Remove(card);
         internal Func<Task>? RequestNativeResumeForTest { get; set; }
 
@@ -320,7 +330,7 @@ namespace JoesScanner.ViewModels
             return resume();
         }
 
-        internal Task SelectForTestAsync(string id) => OnCallTappedAsync(Calls.FirstOrDefault(card => card.BackendId == id) ??
+        internal Task SelectForTestAsync(string id) => OnCallTappedAsync(KnownLiveCards().FirstOrDefault(card => card.BackendId == id) ??
             new CallItem
             {
                 BackendId = id, RecordingServer = Server,
@@ -486,19 +496,8 @@ namespace JoesScanner.ViewModels
             TryGetDurableRecording(item, scope, out _));
         private bool IsCurrentLiveScope(DurableLiveQueue.Run run) => LiveQueueScopes().Contains(run);
         private static long LocalRecoveryFloor(DurableLiveQueue.Run run) => 0;
-        private CallItem ResolveDurableCard(DurableLiveQueue.Run run, DurableLiveQueue.Recording row, CallItem? capturedReplay = null) =>
-            Calls.FirstOrDefault(card => card.BackendId == row.Id && card.LiveArrivalSequence == row.ArrivalSequence) ??
-            (capturedReplay != null && TryGetDurableRecording(capturedReplay, run, out var id) && id == row.Id ? capturedReplay : null) ??
-            row.ToCallItem(run.Server, run.ServerId);
         private static Task RefreshTransportCardAsync(CallItem item, CancellationToken token) => Task.CompletedTask;
-        private void ShowDurableCard(CallItem item)
-        {
-            if (!Calls.Any(card => card.BackendId == item.BackendId))
-                Calls.Add(item);
-        }
-        private void DrainPendingCallsToVisible() { }
-        private IReadOnlyList<CallItem> SnapshotLiveCalls() => Calls;
-        private void ClearPendingCalls() { }
+        private IReadOnlyList<CallItem> SnapshotLiveCalls() => KnownLiveCards().ToList();
         private async Task RefreshRecorderMetadataAsync(DurableLiveQueue.Run scope, CallItem[] candidates)
         {
             var run = _monitoring.Current!;
@@ -506,7 +505,6 @@ namespace JoesScanner.ViewModels
             if (_monitoring.CanRecover(run) && IsCurrentLiveScope(scope))
                 MetadataUpdatesForTest += candidates.Length;
         }
-        private void InsertLiveCardInDisplayOrder(CallItem item) => Calls.Add(item);
         private bool IsPlayableForQueue(CallItem item) => !string.IsNullOrWhiteSpace(item.AudioUrl) && !IsFilteredForPlayback(item);
 
         private static void RequireLiveRecordingEntitlement(CallItem item) { }

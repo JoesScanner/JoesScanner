@@ -68,7 +68,7 @@ internal static class LiveAudioSourceTests
         Check(await live.WaitForSourceForTestAsync().WaitAsync(Timeout), "Selected mode could not reserve its edge.");
         await live.AddForTestAsync("displayed-b", serverId: B);
         await live.AddForTestAsync("selected-a", serverId: A);
-        Check(live.CallsWaiting == 1 && live.DisplayedCallsForTest == 5, "The count must match selected audio while both recorders display calls.");
+        Check(live.CallsWaiting == 1 && live.DisplayedCallsForTest == 3, "The count must match selected audio while the timeline retains the three played calls.");
         await DrainAudioAsync(live);
         Check(player.Completed.LastOrDefault() == "selected-a" && !player.Started.Contains("displayed-b"),
             "Selected mode must only play automatic audio from the chosen recorder.");
@@ -127,7 +127,7 @@ internal static class LiveAudioSourceTests
         await live.AddForTestAsync("new-a", serverId: A);
         await DrainAudioAsync(live);
         Check(player.Completed.SequenceEqual(["active-a", "new-b", "new-a"]) && live.OpenedTransportsForTest == 2 &&
-            live.DisplayedCallsForTest == 8, "Switching back must drop old audio without re-opening either recorder or losing cards.");
+            live.DisplayedCallsForTest == 3, "Switching back must drop old audio without re-opening either recorder or losing cards.");
         await live.StopForTestAsync();
         Console.WriteLine("PASS Rapid source changes coalesce after the active clip, skip old and recovered audio, and retain both monitors");
     }
@@ -225,7 +225,7 @@ internal static class LiveAudioSourceTests
         await queue.WaitAsync(Timeout);
         await live.AddForTestAsync("new-a", serverId: A);
         await DrainAudioAsync(live);
-        Check(player.Completed.SequenceEqual(["active", "new-a"]) && live.DisplayedCallsForTest == 10,
+        Check(player.Completed.SequenceEqual(["active", "new-a"]) && live.DisplayedCallsForTest == 2,
             "Automatic Jump must skip the selected waiting calls and preserve visible cards.");
         await live.StopForTestAsync();
         Console.WriteLine("PASS Backlog warning and automatic Jump count only eligible audio for the selected recorder");
@@ -285,7 +285,7 @@ internal static class LiveAudioSourceTests
         delayed.Return.SetResult();
         await oldQueue.WaitAsync(Timeout);
         Check(player.Completed.SequenceEqual(["reconnected-b"]) && live.OpenedTransportsForTest == 3 &&
-            live.DisplayedCallsForTest == 3, "A late scheduler read cannot select the retired source, and either recorder can reconnect independently.");
+            live.DisplayedCallsForTest == 1, "A late scheduler read cannot select the retired source, and either recorder can reconnect independently.");
         await live.StopForTestAsync();
         Console.WriteLine("PASS Retired source admissions cannot play after a delayed read or independent recorder reconnection");
     }

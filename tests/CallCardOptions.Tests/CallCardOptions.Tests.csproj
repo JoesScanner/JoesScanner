@@ -62,9 +62,11 @@
     <Compile Include="../../JoesScanner/Services/LiveQueueWake.cs" Link="LiveQueueWake.cs" />
     <Compile Include="../../JoesScanner/Services/PlaybackOwnership.cs" Link="PlaybackOwnership.cs" />
     <Compile Include="../../JoesScanner/Services/IAudioPlaybackService.cs" Link="IAudioPlaybackService.cs" />
+    <Compile Include="../../JoesScanner/ViewModels/MainViewModel.LiveTimeline.cs" Link="MainViewModel.LiveTimeline.cs" />
     <Compile Include="../../JoesScanner/ViewModels/MainViewModel.PlaybackOwnership.cs" Link="MainViewModel.PlaybackOwnership.cs" />
     <Compile Include="../../JoesScanner/ViewModels/MainViewModel.PlaybackLag.cs" Link="MainViewModel.PlaybackLag.cs" />
     <Compile Include="../../JoesScanner/ViewModels/MainViewModel.LiveAudioSource.cs" Link="MainViewModel.LiveAudioSource.cs" />
+    <Compile Include="../../JoesScanner/ViewModels/LiveCallDisplay.cs" Link="LiveCallDisplay.cs" />
     <Compile Include="../../JoesScanner/ViewModels/LiveReadingState.cs" Link="LiveReadingState.cs" />
     <Compile Include="../../JoesScanner/ViewModels/MainViewModel.ListeningSession.cs" Link="MainViewModel.ListeningSession.cs" />
     <Compile Include="../../JoesScanner/ViewModels/MainViewModel.InterruptionRecovery.cs" Link="MainViewModel.InterruptionRecovery.cs" />

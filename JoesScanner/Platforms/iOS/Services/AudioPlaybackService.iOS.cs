@@ -282,7 +282,11 @@ public partial class AudioPlaybackService
             }
 
             using var rateObserver = player.AddObserver("timeControlStatus", NSKeyValueObservingOptions.New, _ =>
-                DispatchQueue.MainQueue.DispatchAsync(InspectNativePlayer));
+            {
+                if (player.TimeControlStatus == AVPlayerTimeControlStatus.Playing)
+                    observers.NotifyStarted(token);
+                DispatchQueue.MainQueue.DispatchAsync(InspectNativePlayer);
+            });
             timeObserver = player.AddPeriodicTimeObserver(CMTime.FromSeconds(0.25, 600), DispatchQueue.MainQueue, time =>
             {
                 if (!stopped && !token.IsCancellationRequested && generation == IosAudioEnvironment.MediaGeneration)
@@ -298,7 +302,6 @@ public partial class AudioPlaybackService
             observers.ValidateAccess(token);
             player.PlayImmediatelyAtRate((float)rate);
             bookmark.Started();
-            observers.NotifyStarted(token);
             AppLog.DebugWriteLine(() => $"iOS recording segment started (lease={lease}, mode={mode}).");
             await _systemMediaService.SetClipPlaybackStateAsync(true, true, "IosClipStarted");
             if (prepared.StaticFilterEnabled || (prepared.ToneFilterEnabled && prepared.ToneDuckSegments.Count > 0))

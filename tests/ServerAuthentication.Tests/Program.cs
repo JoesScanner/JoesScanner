@@ -101,7 +101,7 @@ var cases = new (string Name, Func<Task> Run)[]
     ("Stop, navigation, handler removal and a fresh Live session retire deferred reading work", MobileRecoveryTests.LiveReaderRetiresDelayedScrolls),
     ("New Calls preserves active playback and durable queue state at the 500-card display limit", MobileRecoveryTests.LiveNewCallsLeavesAudioAndRetentionUntouched),
     ("Transcript-only observations preserve recording identity and completion without waking audio", MobileRecoveryTests.LiveTranscriptOnlyObservationsDoNotWakePlayback),
-    ("The canonical Live pin follows recorder and Favorites projections outside the reading window", MobileRecoveryTests.LivePinsRespectDisplayProjection),
+    ("Started calls retain playback order across recorder and Favorites projections", MobileRecoveryTests.StartedCallsRespectDisplayProjection),
     ("Genuine transcript corrections are versioned and reject stale or identical observations", MobileRecoveryTests.LiveTranscriptCorrectionsAreVersioned),
     ("Correction feedback honors reduced motion and retires older or recycled effects", MobileRecoveryTests.LiveTranscriptFeedbackLifecycle),
     ("Independent connections keep monitoring during another recorder failure, retry and disable", MobileRecoveryTests.IndependentConnections),

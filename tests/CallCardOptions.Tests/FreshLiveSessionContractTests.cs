@@ -133,7 +133,7 @@ internal static class FreshLiveSessionContractTests
         await live.AddForTestAsync("muted");
         await live.SetAudioForTestAsync(true);
         Handoff.Check(!await live.IsPendingForTestAsync("muted"), "Re-enable retained a muted backlog.");
-        await live.AddForTestAsync("one-shot");
+        await live.AddForTestAsync("one-shot", previouslyPlayed: true);
         var card = live.CardForTest("one-shot");
         await live.StopMonitoringAsync();
         var started = Handoff.Signal();
@@ -179,12 +179,12 @@ internal static class FreshLiveSessionContractTests
         try
         {
             await replayed.Task.WaitAsync(Watchdog);
-            Handoff.Check(live.ManualNativeRequestActiveForTest && live.RetainedManualCard == pin,
+            Handoff.Check(live.ManualNativeRequestActiveForTest && live.ActiveLiveCard == pin,
                 "Current pin was lost during manual takeover.");
         }
         finally { await live.StopMonitoringAsync(); }
         await Task.WhenAll(queue, select).WaitAsync(Watchdog);
-        Handoff.Check(live.RetainedManualCard == null, "Retired manual card remained selectable.");
+        Handoff.Check(live.ActiveLiveCard == null, "Retired manual card remained selectable.");
     }
 
     private static async Task PauseSessionAsync(string path)
@@ -254,7 +254,7 @@ internal static class FreshLiveSessionContractTests
         var live = new MainViewModel(new PlaybackOwnership(), audio, path);
         await live.PressPlayStopForTestAsync();
         await live.AddForTestAsync("active");
-        await live.AddForTestAsync("review");
+        await live.AddForTestAsync("review", previouslyPlayed: true);
         await live.AddForTestAsync("waiting");
 
         var started = Handoff.Signal();
@@ -271,7 +271,7 @@ internal static class FreshLiveSessionContractTests
             await playing.WaitAsync(Watchdog);
             Handoff.Check(live.MonitoringGenerationForContractTest == null && await live.PendingHeadForTestAsync() == null,
                 "Stop must retire the listening run and leave no eligible pending playback.");
-            Handoff.Check(live.VisibleCallIdsForContractTest.SequenceEqual(["waiting", "review", "active"]),
+            Handoff.Check(live.VisibleCallIdsForContractTest.SequenceEqual(["active", "review"]),
                 "The existing cards must remain available for review after Stop.");
 
             audio.Playing = null;
@@ -381,7 +381,7 @@ internal static class FreshLiveSessionContractTests
     {
         var live = new MainViewModel(new PlaybackOwnership(), new HandoffAudio(), path);
         await live.PressPlayStopForTestAsync();
-        await live.AddForTestAsync("old-card");
+        await live.AddForTestAsync("old-card", previouslyPlayed: true);
         var issued = Handoff.Signal();
         var deliver = Handoff.Signal();
         CancellationToken requestToken = default;
@@ -398,7 +398,7 @@ internal static class FreshLiveSessionContractTests
             await live.StopMonitoringAsync();
             Handoff.Check(requestToken.IsCancellationRequested, "Stop must cancel the active metadata request.");
             await live.PressPlayStopForTestAsync();
-            await live.AddForTestAsync("new-card");
+            await live.AddForTestAsync("new-card", previouslyPlayed: true);
             deliver.TrySetResult();
             await refresh.WaitAsync(Watchdog);
             Handoff.Check(live.MetadataRequestsForTest == 1 && live.MetadataUpdatesForTest == 0 &&
@@ -429,7 +429,7 @@ internal static class FreshLiveSessionContractTests
         var live = new MainViewModel(ownership, audio, path);
         var history = new HistoryViewModel(ownership, audio);
         await live.StartForTestAsync(fresh: true);
-        await live.AddForTestAsync("retained");
+        await live.AddForTestAsync("retained", previouslyPlayed: true);
         await live.StopForTestAsync();
         history.OpenForTest();
         await history.PlayForTestAsync().WaitAsync(Watchdog);
@@ -469,7 +469,7 @@ internal static class FreshLiveSessionContractTests
             await live.DeliverForTestAsync("after-history").WaitAsync(Watchdog);
 
             Handoff.Check(ownership.Live != null && live.MonitoringGenerationForContractTest == generation &&
-                  live.VisibleCallIdsForContractTest.SequenceEqual(["after-history", "during-history", "before-history"]),
+                  live.VisibleCallIdsForContractTest.SequenceEqual(["after-history"]),
                 "Returning to Live must preserve the listening run and available review cards.");
             Handoff.Check(audio.Started.SequenceEqual(["history", "after-history"]) &&
                   audio.Completed.SequenceEqual(["history", "after-history"]),

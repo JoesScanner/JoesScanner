@@ -127,7 +127,7 @@ internal static partial class MobileRecoveryTests
         return Task.CompletedTask;
     }
 
-    internal static Task LivePinsRespectDisplayProjection()
+    internal static Task StartedCallsRespectDisplayProjection()
     {
         var a = Guid.NewGuid();
         var b = Guid.NewGuid();
@@ -147,34 +147,22 @@ internal static partial class MobileRecoveryTests
         var order = source.ToArray();
         var aCards = display.ForServer(a);
 
-        Check(source.Count == LiveCallDisplay.CardLimit && !source.Contains(active) && !aCards.Contains(active) &&
-            ReferenceEquals(display.PinFor(active), active) && ReferenceEquals(display.PinFor(active, recorder: a), active) &&
-            display.PinFor(active, recorder: b) == null && display.PinFor(active, favoritesOnly: true) == null,
-            "A Live clip outside the display cap must pin only its canonical reference and matching recorder, even with an equal backend ID.");
-
         favorites.Add(active);
         display.RefreshFavorites();
-        Check(ReferenceEquals(display.PinFor(active, favoritesOnly: true), active) && !display.Favorites.Contains(active),
-            "An off-window active clip can pin in Favorites as soon as its recorder-scoped membership allows.");
+        Check(!display.Favorites.Contains(active) && !aCards.Contains(active) && source.SequenceEqual(order),
+            "A pending Favorite must stay outside every playback projection.");
+        source.Insert(0, active);
+        display.RecordVisibleAdmission(active);
+        Check(display.CombinedCards[0] == active && aCards[0] == active && display.ForServer(b)[0] == matchingId &&
+            display.Favorites.SequenceEqual(new[] { active, matchingId }),
+            "Playback order and identity must hold across servers sharing a recording ID.");
+
+        active.IsPlaying = false;
         favorites.Remove(active);
         display.RefreshFavorites();
-        Check(display.PinFor(active, favoritesOnly: true) == null,
-            "Removing membership must hide the active clip from Favorites without touching the active clip.");
-
-        display.SetSeparate(true);
-        display.SetServers([b, a]);
-        display.Select(b);
-        Check(display.SelectedServer == b && display.PinFor(active, recorder: b) == null,
-            "Tab positions and the other recorder's identical recording ID must not select a pin.");
-        favorites.Add(active);
-        display.SetServers([b]);
-        Check(display.PinFor(active, recorder: a) == null && display.PinFor(active, favoritesOnly: true) == null &&
-            ReferenceEquals(display.PinFor(active), active),
-            "A retired recorder panel and its Favorites projection must hide their pin while Combined can still identify the playing clip.");
-
-        Check(display.PinFor(null) == null && reader.ResolveAnchor() == initialAnchor && !reader.IsFollowing &&
-            reader.UnseenCount == 1 && source.SequenceEqual(order),
-            "Changing or clearing the pin must preserve New Calls, the reader anchor, and the canonical collection.");
+        Check(display.CombinedCards[0] == active && aCards[0] == active && display.Favorites.SequenceEqual(new[] { matchingId }) &&
+            reader.ResolveAnchor()?.Card == initialAnchor?.Card && !reader.IsFollowing && reader.UnseenCount == 2,
+            "Completion and Favorite edits must preserve the timeline and reading anchor.");
         display.Detach();
         return Task.CompletedTask;
     }

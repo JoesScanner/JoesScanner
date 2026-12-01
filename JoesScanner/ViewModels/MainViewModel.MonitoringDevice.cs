@@ -32,7 +32,7 @@ public partial class MainViewModel
     internal NotificationTalkgroup[] RecentNotificationTalkgroups()
     {
         var names = _profiles.ToDictionary(profile => profile.Id, profile => profile.Name);
-        return Calls.Select(call =>
+        return KnownLiveCards().Select(call =>
         {
             if (TalkgroupKey.From(call.ServerId, call.CardMetadata) is not { } key || !names.TryGetValue(key.ServerId, out var recorder))
                 return null;

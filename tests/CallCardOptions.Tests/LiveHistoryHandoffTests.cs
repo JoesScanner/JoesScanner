@@ -450,6 +450,7 @@ internal static class LiveHistoryHandoffTests
         await live.AddForTestAsync("muted");
         await live.AddForTestAsync("middle");
         await live.AddForTestAsync("edge");
+        live.SeedTimelineForTest("old", "muted", "middle");
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
@@ -652,7 +653,7 @@ internal static class LiveHistoryHandoffTests
         var live = new MainViewModel(new PlaybackOwnership(), player, path);
         await live.StartForTestAsync();
         foreach (var id in new[] { "A", "B", "C", "offscreen", "D", "E" })
-            await live.AddForTestAsync(id, visible: id != "offscreen");
+            await live.AddForTestAsync(id, visible: id != "offscreen", previouslyPlayed: id is "A" or "C" or "E");
         foreach (var id in new[] { "A", "C", "E", "offscreen" })
             await live.MarkCompletedForTestAsync(id);
 
@@ -785,7 +786,7 @@ internal static class LiveHistoryHandoffTests
         var live = new MainViewModel(new PlaybackOwnership(), player, path);
         await live.StartForTestAsync();
         foreach (var id in new[] { "A", "B", "offscreen", "C", "D", "E" })
-            await live.AddForTestAsync(id, visible: id != "offscreen");
+            await live.AddForTestAsync(id, visible: id != "offscreen", previouslyPlayed: id != "offscreen");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         var c = Signal();

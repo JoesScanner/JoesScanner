@@ -224,9 +224,9 @@ internal static partial class IntelligentLivePlaybackTests
         var player = new HandoffAudio();
         var live = new MainViewModel(new PlaybackOwnership(), player, path);
         await live.StartForTestAsync();
-        await live.AddForTestAsync("favorite-old");
-        await live.AddForTestAsync("ordinary");
-        await live.AddForTestAsync("favorite-new");
+        await live.AddForTestAsync("favorite-old", previouslyPlayed: true);
+        await live.AddForTestAsync("ordinary", previouslyPlayed: true);
+        await live.AddForTestAsync("favorite-new", previouslyPlayed: true);
         await live.PressPlayStopForTestAsync();
         live.UseFavoritesViewForTest(card => card.BackendId.StartsWith("favorite-", StringComparison.Ordinal));
 

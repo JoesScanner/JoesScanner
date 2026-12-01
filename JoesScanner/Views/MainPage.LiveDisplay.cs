@@ -62,7 +62,7 @@ public partial class MainPage
 #if WINDOWS
         ((INotifyCollectionChanged)_liveDisplay.Favorites).CollectionChanged += OnFavoritesCollectionChanged;
 #endif
-        _viewModel.LiveCardAdmitted += _liveDisplay.RecordVisibleAdmission;
+        _viewModel.LiveCardPresented += _liveDisplay.RecordVisibleAdmission;
         _viewModel.RequestJumpToLiveScroll += OnRequestJumpToLiveScroll;
         _viewModel.PropertyChanged += OnLiveViewModelChanged;
         _viewModel.ScannerConnectionLayoutChanged += OnScannerConnectionLayoutChanged;
@@ -73,7 +73,7 @@ public partial class MainPage
 
     private void DetachLiveDisplay()
     {
-        _viewModel.LiveCardAdmitted -= _liveDisplay.RecordVisibleAdmission;
+        _viewModel.LiveCardPresented -= _liveDisplay.RecordVisibleAdmission;
         _viewModel.RequestJumpToLiveScroll -= OnRequestJumpToLiveScroll;
         _viewModel.PropertyChanged -= OnLiveViewModelChanged;
         _viewModel.ScannerConnectionLayoutChanged -= OnScannerConnectionLayoutChanged;
@@ -82,7 +82,6 @@ public partial class MainPage
         _favoritesViewport.Show(false);
         foreach (var panel in _serverPanels.Values)
             panel.Viewport.Show(false);
-        RefreshPlaybackPins();
         RefreshTranscriptFeedback();
 #if WINDOWS
         ((INotifyCollectionChanged)_liveDisplay.Favorites).CollectionChanged -= OnFavoritesCollectionChanged;
@@ -92,11 +91,6 @@ public partial class MainPage
 
     private void OnLiveViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.ActiveLiveCard) or nameof(MainViewModel.RetainedManualCard))
-        {
-            RefreshPlaybackPins();
-            return;
-        }
         if (e.PropertyName != nameof(MainViewModel.IsRunning))
             return;
         _readerGeneration = _viewModel.LiveDisplayGeneration;
@@ -106,12 +100,6 @@ public partial class MainPage
             panel.Viewport.CancelPendingScroll();
         foreach (var label in _transcriptLabels)
             label.CancelCorrection();
-    }
-
-    private void RefreshPlaybackPins()
-    {
-        _liveDisplay.PinAutomatic(_handlersAttached && _viewModel.IsAutomaticActiveCard ? _viewModel.ActiveLiveCard : null,
-            _handlersAttached ? _viewModel.RetainedManualCard : null);
     }
 
     private void OnLiveTranscriptLoaded(object? sender, EventArgs e)
@@ -196,7 +184,6 @@ public partial class MainPage
         if (_handlersAttached)
         {
             _liveDisplay.RefreshFavorites();
-            RefreshPlaybackPins();
         }
     });
 
@@ -378,7 +365,6 @@ public partial class MainPage
         {
             foreach (var id in shown)
                 _serverPanels[id].Viewport.Show(true);
-            RefreshPlaybackPins();
             RefreshTranscriptFeedback();
             return;
         }
@@ -405,7 +391,6 @@ public partial class MainPage
                 ServerPanels.Children.Add(panel.Root);
             panel.Viewport.Show(true);
         }
-        RefreshPlaybackPins();
         RefreshTranscriptFeedback();
     }
 

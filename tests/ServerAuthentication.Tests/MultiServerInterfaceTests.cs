@@ -169,12 +169,12 @@ internal static partial class MobileRecoveryTests
         display.Observe();
 
         for (var i = 0; i < 520; i++)
-            LiveCallDisplay.InsertCard(source, new CallItem { ServerId = i % 2 == 0 ? a : b, BackendId = i.ToString() }, 0, playing);
+            LiveCallDisplay.Prepend(source, new CallItem { ServerId = i % 2 == 0 ? a : b, BackendId = i.ToString() });
 
         Check(source.Count == 500 && aCards.Count + bCards.Count == 500 &&
-            source.Contains(playing) && !source.Contains(waiting) &&
+            !source.Contains(playing) && !source.Contains(waiting) &&
             (await queue.NextAsync(run, 0, default))?.Id == waiting.BackendId,
-            "Only display references may be evicted; preserve active audio and pending durable rows.");
+            "Timeline eviction must preserve pending durable rows.");
         display.Detach();
     }
 

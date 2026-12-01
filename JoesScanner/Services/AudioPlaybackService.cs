@@ -942,12 +942,14 @@ namespace JoesScanner.Services
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                using var transport = completion.ObserveNativeTransport(cancellationToken,
-                    () => ReferenceEquals(Volatile.Read(ref _iosPlayer), player), player.Pause, () =>
-                    {
-                        player.PlayImmediatelyAtRate((float)playbackRate);
+                using var statusObserver = player.AddObserver("timeControlStatus", NSKeyValueObservingOptions.New, _ =>
+                {
+                    if (player.TimeControlStatus == AVPlayerTimeControlStatus.Playing)
                         completion.NotifyStarted(cancellationToken);
-                    }, tcs);
+                });
+                using var transport = completion.ObserveNativeTransport(cancellationToken,
+                    () => ReferenceEquals(Volatile.Read(ref _iosPlayer), player), player.Pause,
+                    () => player.PlayImmediatelyAtRate((float)playbackRate), tcs);
 
                 if (prepared.StaticFilterEnabled || (prepared.ToneFilterEnabled && prepared.ToneDuckSegments.Count > 0))
                     _ = ApplyDynamicVolumeAppleAsync(prepared, player, cancellationToken);

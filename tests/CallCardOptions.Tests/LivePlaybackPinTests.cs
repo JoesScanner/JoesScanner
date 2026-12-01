@@ -13,7 +13,9 @@ internal static class LivePlaybackPinTests
         var directory = Directory.CreateTempSubdirectory("JoesScanner.LivePins-");
         try
         {
+            await PlaybackTestUiContext.RunAsync(_ => PlaybackTimelineAsync(Path.Combine(directory.FullName, "timeline.sqlite")));
             await NativeStartAndEndAsync(Path.Combine(directory.FullName, "native.sqlite"));
+            await ShortClipBeforeDispatchAsync(Path.Combine(directory.FullName, "short.sqlite"));
             await ReplacedAttemptsCannotPublishAsync(Path.Combine(directory.FullName, "replacement.sqlite"));
         }
         finally
@@ -21,6 +23,70 @@ internal static class LivePlaybackPinTests
             SqliteConnection.ClearAllPools();
             directory.Delete(recursive: true);
         }
+    }
+
+    private static async Task PlaybackTimelineAsync(string path)
+    {
+        var audio = new HandoffAudio();
+        var live = new MainViewModel(new PlaybackOwnership(), audio, path);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        live.ConfigureAudioSourceRecordersForTest(first, second);
+        await live.StartForTestAsync();
+        var changes = new List<System.Collections.Specialized.NotifyCollectionChangedEventArgs>();
+        live.Calls.CollectionChanged += (_, e) => changes.Add(e);
+        var starts = Channel.CreateUnbounded<TaskCompletionSource>();
+        audio.Playing = (_, token) =>
+        {
+            var finish = Handoff.Signal();
+            starts.Writer.TryWrite(finish);
+            return finish.Task.WaitAsync(token);
+        };
+
+        await live.AddForTestAsync("active", serverId: first, later: true);
+        var playback = live.StartQueueForTestAsync();
+        try
+        {
+            var active = await NextStart();
+            var original = live.Calls.Single();
+            await Task.WhenAll(live.AddForTestAsync("shared", serverId: second),
+                live.AddForTestAsync("shared", serverId: first),
+                live.AddForTestAsync("silent", serverId: second, audio: false));
+            Handoff.Check(changes.Count == 1 && live.Calls.Single() == original && live.CallsWaiting == 2,
+                "Concurrent pending arrivals must leave the timeline untouched.");
+            active.SetResult();
+            for (var i = 0; i < 2; i++)
+            {
+                var finish = await NextStart();
+                Handoff.Check(live.Calls[0] == live.ActiveLiveCard && live.Calls[0].BackendId == "shared" &&
+                    live.Calls.Count == i + 2 && live.Calls[^1] == original,
+                    "Each newly started recorder must prepend its own canonical card.");
+                finish.SetResult();
+            }
+            await playback.WaitAsync(Deadline);
+            Handoff.Check(live.Calls.Count == 3 && live.Calls[0].ServerId != live.Calls[1].ServerId &&
+                live.ActiveLiveCard == null && changes.All(e => e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Add &&
+                e.NewStartingIndex == 0), "Completion alone must leave the played order intact.");
+
+            var state = original.LiveState!;
+            var metadata = state.Read();
+            state.Observe(metadata with { Metadata = metadata.Metadata with { DurationSeconds = 10.0 } }, 0);
+            original.ApplyLiveUpdate();
+            Handoff.Check(live.Calls[^1] == original && original.CardMetadata?.DurationSeconds == 10 && changes.Count == 3,
+                "Late metadata must update the original card in place.");
+            await live.StopForTestAsync();
+            audio.Playing = null;
+            await live.PressVisibleCardForTestAsync(original);
+            Handoff.Check(live.Calls[^1] == original && changes.Count == 3,
+                "Replaying a retained card must keep its slot and create no timeline event.");
+        }
+        finally
+        {
+            await live.StopForTestAsync();
+            await playback.WaitAsync(Deadline);
+        }
+        Console.WriteLine("PASS Native starts alone advance the timeline across concurrent recorder arrivals, metadata, completion and replay");
+        Task<TaskCompletionSource> NextStart() => starts.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
     }
 
     private static async Task NativeStartAndEndAsync(string path)
@@ -42,7 +108,7 @@ internal static class LivePlaybackPinTests
         Handoff.Check(live.ActiveLiveCard == null && !live.CardForTest("unavailable").IsPlaying, "Preparation cannot publish a playing card.");
         failPreparation.SetResult();
         await failedPreparation.WaitAsync(Deadline);
-        Handoff.Check(live.ActiveLiveCard == null && player.Started.IsEmpty, "Failed preparation must never publish a pin.");
+        Handoff.Check(live.ActiveLiveCard == null && live.Calls.Count == 0 && player.Started.IsEmpty, "Failed preparation must never publish a pin.");
 
         live.PrepareForTest = null;
         await live.AddForTestAsync("native");
@@ -84,15 +150,40 @@ internal static class LivePlaybackPinTests
         Console.WriteLine("PASS Live pin waits for native start and clears on completion, preparation failure, and native failure");
     }
 
+    private static async Task ShortClipBeforeDispatchAsync(string path)
+    {
+        var player = new HandoffAudio();
+        var live = new MainViewModel(new PlaybackOwnership(), player, path);
+        await live.StartForTestAsync();
+        await live.AddForTestAsync("short");
+        await live.AddForTestAsync("next");
+        var delayed = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        MainThread.PostForTest = delayed.Enqueue;
+        try
+        {
+            await live.StartQueueForTestAsync().WaitAsync(Deadline);
+            while (delayed.TryDequeue(out var update)) update();
+            Handoff.Check(live.VisibleCallIdsForContractTest.SequenceEqual(["next", "short"]) &&
+                live.ActiveLiveCard == null && player.Completed.SequenceEqual(["short", "next"]),
+                "Short clips must retain their start order when the UI receives stale start and end posts.");
+        }
+        finally
+        {
+            MainThread.PostForTest = null;
+            await live.StopForTestAsync();
+        }
+        Console.WriteLine("PASS Short clips retain native start order across delayed UI delivery");
+    }
+
     private static async Task ReplacedAttemptsCannotPublishAsync(string path)
     {
         var player = new HandoffAudio { NotifyStartForTest = false };
         var ownership = new PlaybackOwnership();
         var live = new MainViewModel(ownership, player, path);
         await live.StartForTestAsync();
-        await live.AddForTestAsync("old");
-        await live.AddForTestAsync("current");
-        await live.AddForTestAsync("bad");
+        await live.AddForTestAsync("old", previouslyPlayed: true);
+        await live.AddForTestAsync("current", previouslyPlayed: true);
+        await live.AddForTestAsync("bad", previouslyPlayed: true);
         var old = live.CardForTest("old");
         var current = live.CardForTest("current");
         var bad = live.CardForTest("bad");
@@ -136,7 +227,7 @@ internal static class LivePlaybackPinTests
             await live.ResumedQueue.WaitAsync(Deadline);
 
             live.PrepareForTest = null;
-            await live.AddForTestAsync("before-stop", later: true);
+            await live.AddForTestAsync("before-stop", later: true, previouslyPlayed: true);
             var beforeStop = live.CardForTest("before-stop");
             var stopping = live.PressVisibleCardForTestAsync(beforeStop);
             var third = await starts.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
