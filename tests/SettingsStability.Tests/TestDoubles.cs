@@ -10,6 +10,8 @@ namespace JoesScanner.Models
 {
     internal sealed record CallItem(string ReceiverName, string SystemName, string Talkgroup)
     {
+        internal CallCardMetadata CardMetadata { get; init; } = new() { System = "System", Talkgroup = Talkgroup, Receiver = ReceiverName, Site = SystemName };
+        internal string? RecordingServer { get; init; }
         internal Guid? ServerId { get; init; }
     }
 }

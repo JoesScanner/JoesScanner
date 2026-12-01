@@ -46,12 +46,9 @@ namespace JoesScanner.ViewModels
             IReadOnlyList<FilterProfile> Profiles,
             string SelectedProfileId);
 
-        private const int FilterPageSize = 64;
         private IReadOnlyList<FilterCatalogRow> _filterCatalog = [];
-        private FilterCatalogRow[] _visibleFilterRows = [];
         private HistoryRecorderAccess? _filterCatalogAccess;
         private string _filterCatalogServerUrl = string.Empty;
-        private int _filterPageIndex;
         private int _filterCardVersion;
         private int _filterRefreshPending;
         private bool _filterRefreshRunning;
@@ -189,32 +186,14 @@ SyncSettingsProfileNameDropdownFromDraft();
         }
 
         public IReadOnlyList<FilterRule> FilterRules { get; private set; } = [];
-        public bool HasFilterPages => _filterCatalog.Count > FilterPageSize;
-        public bool CanShowPreviousFilterPage => _filterPageIndex > 0;
-        public bool CanShowNextFilterPage => (_filterPageIndex + 1) * FilterPageSize < _filterCatalog.Count;
-        public string FilterPageSummary => _filterCatalog.Count == 0 ? "No filters discovered yet."
-            : $"{_filterPageIndex * FilterPageSize + 1}?{_filterPageIndex * FilterPageSize + FilterRules.Count} of {_filterCatalog.Count}";
+        private string _filterSearch = "";
+        public string FilterSearch
+        {
+            get => _filterSearch;
+            set { if (_filterSearch == value) return; _filterSearch = value ?? ""; OnPropertyChanged(); PublishFilterCatalog(); }
+        }
+        public string FilterMigrationStatus { get; private set; } = "";
 
-private double _filterTextHorizontalOffset;
-public double FilterTextHorizontalOffset
-{
-    get => _filterTextHorizontalOffset;
-    set
-    {
-        var newValue = value < 0 ? 0 : value;
-        if (Math.Abs(_filterTextHorizontalOffset - newValue) < 0.5)
-            return;
-
-        _filterTextHorizontalOffset = newValue;
-        OnPropertyChanged();
-        OnPropertyChanged(nameof(FilterTextHorizontalTranslation));
-        OnPropertyChanged(nameof(FilterTextColumnWidth));
-    }
-}
-
-public double FilterTextHorizontalTranslation => -_filterTextHorizontalOffset;
-
-public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
 
 
         // Connection fields
@@ -672,15 +651,7 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
                     {
                         _filterService.SeedFromObservedTriples(localObserved, serverUrl, access.MetadataKey, access.TryPublish);
                     }
-                    else
-                    {
-                        var localDiscovery = _filterService.GetDiscoveredTriplesSnapshot();
-                        localSeeded = localDiscovery?.Count ?? 0;
-                        if (localDiscovery != null && localDiscovery.Count > 0)
-                        {
-                            AppLog.Add(() => $"Settings: manual lookup sync using local discovery, count={localSeeded}.");
-                        }
-                    }
+
                 }
                 catch
                 {
@@ -695,31 +666,7 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
                 var s = cached?.Sites?.Count ?? 0;
                 var t = cached?.Talkgroups?.Count ?? 0;
 
-                // Canonical discovery exchange:
-                // report local discoveries and then mirror the authoritative server result exactly.
-                var replaced = 0;
-                var received = 0;
-                try
-                {
-                    var accountSession = WordPressSession.Capture(_settings);
-                    var cloudIdentity = DirectoryRecorderPolicy.For(_settings).CaptureHostedAccount(_settings, accountSession.AccountVersion);
-                    var triples = await _authObservedTriplesSyncService.TrySyncExchangeAsync(access, force: true, token);
-                    received = triples?.Count ?? 0;
-                    if (triples != null)
-                        replaced = await Task.Run(() =>
-                        {
-                            var count = 0;
-                            count = _filterService.ReplaceFromObservedTriples(triples, serverUrl, access.MetadataKey,
-                                apply => access.TryPublish(cloudIdentity, apply));
-                            return count;
-                        });
-                }
-                catch
-                {
-                }
-
-                // Manual sync should be silent. Log the results for diagnostics, but do not show UI dialogs.
-                AppLog.Add(() => $"Settings: manual lookup sync complete. receivers={r} sites={s} talkgroups={t} localObservedSeeded={localSeeded} observedReceived={received} rulesReplaced={replaced}");
+                AppLog.Add(() => $"Settings: refreshed lookups and seeded {localSeeded} local filter observations.");
             }
             catch (Exception ex)
             {
@@ -838,8 +785,7 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
                 _filterCatalog = [];
                 _filterCatalogAccess = null;
                 _filterCatalogServerUrl = string.Empty;
-                _filterPageIndex = 0;
-                PublishFilterPage();
+                PublishFilterCatalog();
             }
         }
 
@@ -866,7 +812,7 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
                     var serverUrl = _settings.ServerUrl;
                     var selected = CallHistoryService.SelectedSavedRecorder(_settings);
                     var access = selected == null ? null : CallHistoryService.CaptureRecorderAccess(_settings, selected);
-                    var catalog = await Task.Run(_filterService.GetCatalogSnapshot);
+                    var (catalog, unresolved) = await Task.Run(() => (_filterService.GetCatalogSnapshot(), _filterService.UnmappedLegacyRules));
                     var buildTime = Stopwatch.GetElapsedTime(start);
                     if (!_filtersCardOpen || _filterCardVersion != version || access?.Retired == true ||
                         !string.Equals(serverUrl, _settings.ServerUrl, StringComparison.OrdinalIgnoreCase))
@@ -875,10 +821,12 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
                     }
 
                     var publishStart = Stopwatch.GetTimestamp();
+                    FilterMigrationStatus = unresolved == 0 ? "" : $"{unresolved} legacy rules retained for review. Their system or talkgroup could not be mapped consistently.";
+                    OnPropertyChanged(nameof(FilterMigrationStatus));
                     _filterCatalog = catalog;
                     _filterCatalogAccess = access;
                     _filterCatalogServerUrl = serverUrl;
-                    PublishFilterPage();
+                    PublishFilterCatalog();
                     AppLog.Add(() => $"Settings: filter catalog rows={catalog.Count}, visible={FilterRules.Count}, build={buildTime.TotalMilliseconds:F0} ms, publish={Stopwatch.GetElapsedTime(publishStart).TotalMilliseconds:F0} ms.");
 
                     if (_tryFilterSeed)
@@ -899,35 +847,28 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
             }
         }
 
-        public void MoveFilterPage(int offset)
+        private void PublishFilterCatalog()
         {
-            _filterPageIndex += offset;
-            PublishFilterPage();
-        }
-
-        private void PublishFilterPage()
-        {
-            _filterPageIndex = Math.Clamp(_filterPageIndex, 0, Math.Max(0, (_filterCatalog.Count - 1) / FilterPageSize));
-            var rows = _filterCatalog.Skip(_filterPageIndex * FilterPageSize).Take(FilterPageSize).ToArray();
-            if (!rows.SequenceEqual(_visibleFilterRows))
+            var existing = FilterRules.ToDictionary(row => (row.CatalogScope, row.SystemKey, row.GroupKey));
+            var rows = new List<FilterRule>();
+            foreach (var row in _filterCatalog)
             {
-                _visibleFilterRows = rows;
-                FilterRules = rows.Select(row => new FilterRule
-                {
-                    Level = row.Level,
-                    Receiver = row.Receiver,
-                    Site = row.Site,
-                    Talkgroup = row.Talkgroup,
-                    IsMuted = row.IsMuted,
-                    IsDisabled = row.IsDisabled,
-                    LastSeenUtc = row.LastSeenUtc
-                }).ToArray();
+                if (!row.System.Contains(FilterSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !row.Talkgroup.Contains(FilterSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !row.GroupKey.Contains(FilterSearch, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!existing.TryGetValue((row.Scope, row.SystemKey, row.GroupKey), out var rule) ||
+                    rule.SystemLabel != row.System || rule.Talkgroup != row.Talkgroup)
+                    rule = new FilterRule { CatalogScope = row.Scope, SystemKey = row.SystemKey, GroupKey = row.GroupKey,
+                        SystemLabel = row.System, Talkgroup = row.Talkgroup,
+                        Level = row.GroupKey.Length == 0 ? FilterLevel.System : FilterLevel.Talkgroup };
+                rule.UpdateState(row.Decision.IsMuted, !row.Decision.CanPresent, $"{row.Decision.State} · {row.Source}");
+                rows.Add(rule);
+            }
+            if (!rows.SequenceEqual(FilterRules))
+            {
+                FilterRules = rows;
                 OnPropertyChanged(nameof(FilterRules));
             }
-            OnPropertyChanged(nameof(HasFilterPages));
-            OnPropertyChanged(nameof(CanShowPreviousFilterPage));
-            OnPropertyChanged(nameof(CanShowNextFilterPage));
-            OnPropertyChanged(nameof(FilterPageSummary));
         }
 
         private async Task SeedFiltersFromObservedAsync(string? serverUrl)
@@ -955,16 +896,7 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
                 {
                 }
 
-                // Then fetch the canonical server view and merge it in. This keeps both sides converging
-                // without making the settings page wait on network success.
-                var accountSession = WordPressSession.Capture(_settings);
-                var cloudIdentity = DirectoryRecorderPolicy.For(_settings).CaptureHostedAccount(_settings, accountSession.AccountVersion);
-                var triples = await _authObservedTriplesSyncService.TryFetchSeedAsync(access, lifetime.Token);
-                if (triples == null || triples.Count == 0)
-                    return;
 
-                _filterService.SeedFromObservedTriples(triples, serverUrl, access.MetadataKey,
-                    apply => access.TryPublish(cloudIdentity, apply));
             }
             catch (Exception ex)
             {
@@ -1002,6 +934,12 @@ public double FilterTextColumnWidth => 140 + _filterTextHorizontalOffset;
         {
             var profiles = await _filterProfileStore.GetProfilesForServerAsync(serverKey, CancellationToken.None)
                 .ConfigureAwait(false);
+            var legacyKey = _filterService.LegacyProfileKey(_settings.ServerUrl);
+            if (!string.Equals(legacyKey, serverKey, StringComparison.Ordinal))
+            {
+                var legacy = await _filterProfileStore.GetProfilesForServerAsync(legacyKey, CancellationToken.None).ConfigureAwait(false);
+                profiles = profiles.Concat(legacy.Where(p => p.Rules.All(r => r.Version == 0))).DistinctBy(p => p.Id).ToArray();
+            }
             return (profiles, AppStateStore.GetString("settings_selected_filter_profile_id", string.Empty));
         }
 

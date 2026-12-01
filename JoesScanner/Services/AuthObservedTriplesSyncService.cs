@@ -426,16 +426,13 @@ SELECT
   COALESCE(NULLIF(target_id, ''), NULLIF(target_label, ''), '') AS talkgroup_value,
   COALESCE(NULLIF(target_label, ''), NULLIF(target_id, ''), '') AS talkgroup_label,
   COUNT(1) AS seen_count,
-  MAX(received_at_utc) AS last_seen_utc
+  MAX(received_at_utc) AS last_seen_utc, system_id, system_label, target_id
 FROM calls
 WHERE server_key = $server_key
   AND received_at_utc > $since_utc
-  AND COALESCE(NULLIF(voice_receiver, ''), NULLIF(source_label, ''), NULLIF(system_label, ''), '') <> ''
-  AND COALESCE(NULLIF(site_id, ''), NULLIF(site_label, ''), '') <> ''
   AND COALESCE(NULLIF(target_id,''), NULLIF(target_label,''), '') <> ''
-GROUP BY receiver_value, site_value, talkgroup_value
-ORDER BY last_seen_utc DESC
-LIMIT 5000;";
+GROUP BY receiver_value, site_value, talkgroup_value, system_id, system_label, target_id, talkgroup_label
+ORDER BY last_seen_utc DESC;";
         cmd.Parameters.AddWithValue("$server_key", serverKey);
         cmd.Parameters.AddWithValue("$since_utc", sinceUtc.ToString("O", CultureInfo.InvariantCulture));
 
@@ -453,13 +450,16 @@ LIMIT 5000;";
             var receiverCanonical = CanonicalizeIdentityPart(receiverValueRaw, receiverValueRaw);
             var siteCanonical = CanonicalizeIdentityPart(siteLabelRaw, siteValueRaw);
             var talkgroupCanonical = CanonicalizeIdentityPart(talkgroupLabelRaw, talkgroupValueRaw);
-            if (string.IsNullOrWhiteSpace(receiverCanonical) || string.IsNullOrWhiteSpace(siteCanonical) || string.IsNullOrWhiteSpace(talkgroupCanonical))
+            if (string.IsNullOrWhiteSpace(talkgroupCanonical))
                 continue;
 
             var lastSeenUtc = DateParseHelper.TryParseUtc(lastSeenRaw) ?? DateTime.UtcNow;
 
             items.Add(new ObservedTriple
             {
+                SystemId = reader.IsDBNull(7) ? null : reader.GetString(7),
+                SystemLabel = reader.IsDBNull(8) ? null : reader.GetString(8),
+                TalkgroupId = reader.IsDBNull(9) ? null : reader.GetString(9),
                 ReceiverValue = receiverCanonical,
                 ReceiverLabel = receiverCanonical,
                 SiteValue = siteCanonical,

@@ -600,15 +600,15 @@ internal static class LiveHistoryHandoffTests
         await live.StartForTestAsync();
         foreach (var id in new[] { "hidden", "muted", "playing" })
             await live.AddForTestAsync(id, previouslyPlayed: true);
-        await live.SelectForTestAsync("hidden");
-        await live.ResumedQueue.WaitAsync(TimeSpan.FromSeconds(10));
-        Check(player.Completed.SequenceEqual(["hidden", "playing"]),
-            "Explicit Disable playback must work and automatic advancement must skip the muted recording.");
+        var disabled = live.CardForTest("hidden");
+        await live.PressVisibleCardForTestAsync(disabled);
+        Check(player.Started.Count == 0 && !live.Calls.Contains(disabled),
+            "A disabled card cannot be presented or start a manual traversal.");
         await live.SelectForTestAsync("muted");
         await live.ResumedQueue.WaitAsync(TimeSpan.FromSeconds(10));
-        Check(player.Completed.SequenceEqual(["hidden", "playing", "muted", "playing"]),
+        Check(player.Completed.SequenceEqual(["muted", "playing"]),
             "The explicit Mute selection must work and its replay must continue to the card above it.");
-        Console.WriteLine("PASS Mute and Disable allow explicit playback and suppress automatic advancement");
+        Console.WriteLine("PASS Disabled is excluded from Live while an explicitly selected muted card plays");
     }
 
     private static async Task ForwardManualSeekAsync(string path)

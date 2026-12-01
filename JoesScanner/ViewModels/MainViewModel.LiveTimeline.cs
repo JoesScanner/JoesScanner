@@ -7,6 +7,23 @@ namespace JoesScanner.ViewModels;
 
 public partial class MainViewModel
 {
+    private CancellationTokenSource? _filterClipLifetime;
+    private CallItem? _filterClip;
+    private bool _filterClipExplicit;
+
+    private void RefreshLiveFilter(CallItem card)
+    {
+        var decision = _filterService.Evaluate(card);
+        card.IsMutedByFilter = decision.IsMuted;
+        if (ReferenceEquals(card, _filterClip) && !decision.CanPlay(_filterClipExplicit))
+            _filterClipLifetime?.Cancel();
+        if (decision.CanPresent) return;
+        card.ExcludedFromLiveSession = LiveDisplayGeneration;
+        Calls.Remove(card);
+        if (ReferenceEquals(ActiveLiveCard, card)) ClearActiveLiveCard();
+        if (AddressAlerts.Contains(card) || _hiddenAddressAlerts.Contains(card)) DismissAddressAlert(card);
+    }
+
     // The journal owns pending playback. This bounded cache keeps original stream
     // objects available for metadata, notifications and signed audio references.
     private readonly List<CallItem> _recentObservations = [];
@@ -79,7 +96,8 @@ public partial class MainViewModel
 
     private void PresentStartedCall(CallItem card)
     {
-        if (card.PresentedInLiveSession == LiveDisplayGeneration)
+        RefreshLiveFilter(card);
+        if (card.ExcludedFromLiveSession == LiveDisplayGeneration || card.PresentedInLiveSession == LiveDisplayGeneration)
             return;
         card.PresentedInLiveSession = LiveDisplayGeneration;
         if (RecordingIdentity.Find(Calls, card) != null)

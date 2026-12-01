@@ -46,9 +46,10 @@ namespace JoesScanner.ViewModels
         private readonly DurableLiveQueue _durableQueue;
         private readonly DurablePlaybackCommit _playbackCommit;
         private readonly TestSettings _settingsService = new();
-        private readonly TestFilter _filterService = new();
+        private readonly FilterService _filterService = new();
         private readonly TestCallStream _callStreamService = new();
         private const int MaxCallsToKeep = LiveCallDisplay.CardLimit;
+        private void DismissAddressAlert(CallItem card) => AddressAlerts.Remove(card);
         private void PurgeStaleAddressAlerts() { }
         private readonly List<CallItem> AddressAlerts = [];
         private readonly List<CallItem> _hiddenAddressAlerts = [];
@@ -81,8 +82,16 @@ namespace JoesScanner.ViewModels
         internal Func<CallItem, string>? AudioIdentityForTest { get; set; }
         internal string? RetryForTest => _retryPlaybackCall?.BackendId;
         internal bool AutoPlayForTest { get => _settingsService.AutoPlay; set => _settingsService.AutoPlay = value; }
-        internal string? HiddenForTest { set => _filterService.Hidden = value; }
-        internal string? MutedForTest { set => _filterService.Muted = value; }
+        internal string? HiddenForTest { set => SetTestRule(value,true); }
+        internal string? MutedForTest { set => SetTestRule(value,false); }
+        private void SetTestRule(string? group, bool disabled)
+        {
+            if (group == null) return;
+            _filterService.ApplyStateRecords([new FilterRuleStateRecord { Version = 3, SystemKey = "id:SYS",
+                GroupKey = "id:" + group.ToUpperInvariant(), IsMuted = !disabled, IsDisabled = disabled }],false);
+            foreach (var card in KnownLiveCards().ToArray()) RefreshLiveFilter(card);
+        }
+
         internal int PlaybackSpeedStep { get; set; }
         internal int OpenedTransportsForTest { get; private set; }
         internal int MetadataUpdatesForTest { get; private set; }
@@ -110,6 +119,7 @@ namespace JoesScanner.ViewModels
 
         internal MainViewModel(PlaybackOwnership ownership, HandoffAudio player, string path, IFavoriteTalkgroupMembership? favorites = null)
         {
+            _filterService.ConfigureRecorderScopes([(Guid.NewGuid(),Server,Guid.NewGuid().ToString("N"))],Server);
             _scheduler = new(favorites ?? new FavoriteTalkgroupSnapshot([]));
             _playbackOwnership = ownership;
             _audioPlaybackService = player;
@@ -125,6 +135,7 @@ namespace JoesScanner.ViewModels
 
         internal void ConfigureAudioSourceRecordersForTest(Guid first, Guid second)
         {
+            _filterService.ConfigureRecorderScopes([(first, Server, first.ToString("N")), (second,"https://second.example",second.ToString("N"))],Server);
             _firstRecorderId = first;
             _secondRecorderId = second;
             _selectedAudioSource = default;
@@ -140,7 +151,7 @@ namespace JoesScanner.ViewModels
         internal Task SetAudioFavoritesForTestAsync(params (Guid Server, string Talkgroup)[] favorites)
         {
             _favoritesForAudio = favorites.Select(item => (item.Server, new FavoriteTalkgroupIdentity(
-                "id:SYS", "", "", "id:" + item.Talkgroup))).ToHashSet();
+                "id:SYS", "", "", "id:" + item.Talkgroup.ToUpperInvariant()))).ToHashSet();
             _testDisplay?.RefreshFavorites();
             return RefreshFavoriteAudioSourceAsync();
         }
@@ -197,7 +208,7 @@ namespace JoesScanner.ViewModels
             RecordingOrigin origin = RecordingOrigin.Live, Guid? serverId = null, string? talkgroup = null, DateTimeOffset? recordedAt = null, bool previouslyPlayed = false)
         {
             var run = serverId.HasValue && _secondRecorder is { } second && second.ServerId == serverId ? second : _durableRun!;
-            var metadata = new CallCardMetadata { SystemId = "SYS", TalkgroupId = talkgroup };
+            var metadata = new CallCardMetadata { SystemId = "SYS", TalkgroupId = talkgroup ?? id };
             var snapshot = new LiveCallSnapshot(metadata, null, CallCardIdFallback.None, audio ? run.Server + "/" + id + ".mp3" : null);
             var recorded = recordedAt ?? (later ? Recorded.AddSeconds(1) : Recorded);
             var observation = await _durableQueue.ObserveWithPositionAsync(run, id, recorded,
@@ -310,6 +321,14 @@ namespace JoesScanner.ViewModels
         internal Task SignalFocusForTestAsync(PlaybackCompletion owner, bool blocked) => ObserveClipFocusInterruption(owner, blocked);
         internal bool InterruptionIsBlockingForTest => IsLiveInterruptionBlockingPlayback;
         internal bool HasInterruptCheckpointForTest => _interruption?.Since.HasValue == true;
+        internal async Task ApplyGroupForTestAsync(string group, bool disabled)
+        {
+            _filterService.ApplyStateRecords([new FilterRuleStateRecord { Version=3,SystemKey="id:SYS",GroupKey="id:"+group.ToUpperInvariant(),IsDisabled=disabled }], false);
+            foreach (var card in KnownLiveCards().ToArray()) RefreshLiveFilter(card);
+            var rules = _filterService.CaptureAutomaticFilter(_firstRecorderId,Server);
+            await _durableQueue.ProcessFilteredAsync(LiveQueueScopes(), LocalRecoveryFloor,
+                row => row.Scope.ServerId == _firstRecorderId && row.Row.Snapshot is {} s && rules(s.Metadata),default);
+        }
         internal Task PressVisibleCardForTestAsync(CallItem item) => PlayVisibleCallAsync(item);
         internal CallItem CardForTest(string id, Guid? recorder = null) =>
             KnownLiveCards().Single(card => card.BackendId == id && (recorder == null || card.ServerId == recorder));
@@ -559,13 +578,7 @@ namespace JoesScanner.ViewModels
                 return Refresh?.Invoke(token) ?? Task.CompletedTask;
             }
         }
-        private sealed class TestFilter
-        {
-            internal string? Hidden { get; set; }
-            internal string? Muted { get; set; }
-            internal bool ShouldHide(CallItem item) => item.BackendId == Hidden;
-            internal bool ShouldMute(CallItem item) => item.BackendId == Muted || item.BackendId == Hidden;
-        }
+
     }
 
     public sealed partial class HistoryViewModel : BindableObject

@@ -8,6 +8,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="SQLite" Version="3.54.1" />
+    <Compile Include="../../JoesScanner/Services/FilterService.cs" />
+    <Compile Include="../../JoesScanner/Services/ObservedTriple.cs" />
+    <Compile Include="../../JoesScanner/Models/FilterRule.cs" />
+    <Compile Include="../../JoesScanner/Models/FilterRuleStateRecord.cs" />
+    <Compile Include="../../JoesScanner/Helpers/ServerKeyHelper.cs" />
     <Compile Include="../../JoesScanner/Models/CallCardLayout.cs" Link="CallCardLayout.cs" />
     <Compile Include="../../JoesScanner/Models/MobileAudioPreferences.cs" Link="MobileAudioPreferences.cs" />
     <Compile Include="../../JoesScanner/Models/CallCardMetadata.cs" Link="CallCardMetadata.cs" />

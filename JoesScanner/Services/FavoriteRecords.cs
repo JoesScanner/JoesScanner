@@ -20,7 +20,7 @@ internal sealed record FavoriteTalkgroupIdentity(string System, string Site, str
             ? null : identity;
     }
 
-    private static string Identity(string? id, string? label) =>
+    internal static string Identity(string? id, string? label) =>
         Normalize(id) is { Length: > 0 } value ? "id:" + value :
         Normalize(label) is { Length: > 0 } name ? "label:" + name : string.Empty;
 

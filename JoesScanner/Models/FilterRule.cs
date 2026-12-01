@@ -4,13 +4,28 @@
     {
         Receiver,
         Site,
-        Talkgroup
+        Talkgroup,
+        System
     }
 
     // Represents a single filter row (Receiver, Site, or Talkgroup).
     // Level determines how the rule is applied.
     public class FilterRule : BindableObject
     {
+        internal string SystemKey { get; init; } = "";
+        internal string GroupKey { get; init; } = "";
+        internal string CatalogScope { get; init; } = "";
+        public string SystemLabel { get; init; } = "";
+        public string StateDescription { get; set; } = "";
+        internal void UpdateState(bool muted, bool disabled, string description)
+        {
+            IsMuted = muted;
+            IsDisabled = disabled;
+            if (StateDescription == description) return;
+            StateDescription = description;
+            OnPropertyChanged(nameof(StateDescription));
+        }
+
         private FilterLevel _level;
         private string _receiver = string.Empty;
         private string _site = string.Empty;
@@ -154,10 +169,19 @@
         //   Receiver
         //   Receiver > Site
         //   Receiver > Site > Talkgroup
+        private static string WithId(string label, string key) =>
+            key.StartsWith("id:", StringComparison.Ordinal) && !key.AsSpan(3).Equals(label, StringComparison.OrdinalIgnoreCase)
+                ? $"{label} ({key[3..]})" : label;
+
         public string DisplayKey
         {
             get
             {
+                if (SystemKey.Length != 0)
+                {
+                    var system = WithId(SystemLabel, SystemKey);
+                    return Level == FilterLevel.System ? system : $"{system} › {WithId(Talkgroup, GroupKey)}";
+                }
                 return Level switch
                 {
                     FilterLevel.Receiver => Receiver,

@@ -61,10 +61,52 @@ internal static class PresentedOrderTests
                 Console.WriteLine($"PASS Tap {selected} on F E D C B A: native starts {string.Join(" ", player.Started)}");
             });
         }
+        await DisabledProjectionsAsync(Path.Combine(directory, "disabled-projections.sqlite"));
         await InterruptedProjectionAsync(Path.Combine(directory, "manual-interruption.sqlite"));
         await FailedSuccessorAsync(Path.Combine(directory, "manual-failure.sqlite"));
         await InterruptedHandoffAsync(Path.Combine(directory, "manual-handoff.sqlite"));
     }
+
+    private static Task DisabledProjectionsAsync(string path) => PlaybackTestUiContext.RunAsync(async _ =>
+    {
+        var north = Guid.NewGuid();
+        var south = Guid.NewGuid();
+        var player = new HandoffAudio();
+        var live = new MainViewModel(new PlaybackOwnership(),player,path);
+        live.ConfigureAudioSourceRecordersForTest(north,south);
+        await live.StartForTestAsync();
+        foreach (var (id,group,server) in new[]{("first","1",north),("remove","7",north),("other","7",south),("top","1",north)})
+        {
+            await live.AddForTestAsync(id,serverId:server,talkgroup:group,previouslyPlayed:true);
+            await live.MarkCompletedForTestAsync(id,server);
+        }
+        var display = new LiveCallDisplay(live.Calls,favorite: c => c.CardMetadata?.TalkgroupId == "7");
+        display.SetServers([north,south]);
+        display.Observe();
+        var pane = display.ForServer(north);
+        var entered = LiveHistoryHandoffTests.Signal();
+        var finish = LiveHistoryHandoffTests.Signal();
+        player.Playing = (id,t) => id=="first" && entered.TrySetResult() ? finish.Task.WaitAsync(t) : Task.CompletedTask;
+        var tap = live.PressVisibleCardForTestAsync(live.CardForTest("first",north));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await live.AddForTestAsync("pending-disabled",serverId:north,talkgroup:"7");
+        await live.AddForTestAsync("pending-normal",serverId:south,talkgroup:"7");
+        var removed = live.CardForTest("remove",north);
+        await live.ApplyGroupForTestAsync("7",true);
+        await live.ApplyGroupForTestAsync("7",false);
+        LiveHistoryHandoffTests.Check(!await live.IsPendingForTestAsync("pending-disabled",north) &&
+            display.CombinedCards.Select(c=>c.BackendId).SequenceEqual(["top","other","first"]) &&
+            pane.Select(c=>c.BackendId).SequenceEqual(["top","first"]) &&
+            display.Favorites.Select(c=>c.BackendId).SequenceEqual(["other"]) && !removed.IsMutedByFilter,
+            "Disable must remove the exact scoped identities from every projection and preserve survivor order after Enable.");
+        finish.SetResult();
+        await tap.WaitAsync(TimeSpan.FromSeconds(10));
+        await live.ResumedQueue.WaitAsync(TimeSpan.FromSeconds(10));
+        LiveHistoryHandoffTests.Check(player.Started.SequenceEqual(["first","other","top","pending-normal"]),
+            $"A removed entry or excluded pending recording replayed: {string.Join(", ",player.Started)}");
+        display.Detach();
+        Console.WriteLine("PASS Disable during traversal removes Combined, recorder and Favorites cards; Enable preserves exact starts first, other, top, pending-normal");
+    });
 
     private static Task InterruptedProjectionAsync(string path) => PlaybackTestUiContext.RunAsync(async ui =>
     {

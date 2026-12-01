@@ -10,7 +10,7 @@ public partial class MainViewModel
     private void ObserveTransmission(DurableLiveQueue.Run scope, CallItem call, LiveCallSnapshot snapshot,
         DurableLiveQueue.Observation observation, CancellationToken connection)
     {
-        if (!MonitoringDevice.Options.TransmissionNotifications || !observation.FirstAdmission || scope.ServerId is not { } server)
+        if (!_filterService.Evaluate(scope.ServerId, snapshot.Metadata).CanAlert || !MonitoringDevice.Options.TransmissionNotifications || !observation.FirstAdmission || scope.ServerId is not { } server)
             return;
 
         try

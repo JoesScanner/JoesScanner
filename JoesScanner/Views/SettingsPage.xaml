@@ -428,7 +428,7 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <Label
                     Grid.Column="0"
-                    Text="Mute or disable automatic audio by Receiver, Site, or Talkgroup."
+                    Text="Mute automatic audio or disable Live calls by system or talkgroup."
                     FontSize="12"
                     Opacity="0.8"
                     VerticalOptions="Center"
@@ -444,131 +444,23 @@
                     IsEnabled="{Binding CanSyncTalkgroupFilters}" />
             </Grid>
 
-            <VerticalStackLayout Spacing="6">
-                <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="4">
-                    <Label
-                        Grid.Row="0"
-                        Grid.Column="0"
-                        Text="Receiver > Site > Talkgroup"
-                        FontSize="13"
-                        FontAttributes="Bold"
-                        VerticalOptions="Center" />
-
-                    <Label
-                        Grid.Row="0"
-                        Grid.Column="1"
-                        Text="Mute"
-                        FontSize="13"
-                        FontAttributes="Bold"
-                        HorizontalOptions="Center"
-                        HorizontalTextAlignment="Center"
-                        VerticalOptions="Center" />
-
-                    <Label
-                        Grid.Row="0"
-                        Grid.Column="2"
-                        Text="Disable"
-                        FontSize="13"
-                        FontAttributes="Bold"
-                        HorizontalOptions="Center"
-                        HorizontalTextAlignment="Center"
-                        VerticalOptions="Center" />
-
-                    <Grid
-                        Grid.Row="1"
-                        Grid.Column="0"
-                        RowDefinitions="Auto,Auto"
-                        RowSpacing="4"
-                        IsClippedToBounds="True">
-                        <ScrollView
-                            x:Name="FiltersTextScrollView"
-                            Grid.Row="0"
-                            Orientation="Horizontal"
-                            HorizontalScrollBarVisibility="Never"
-                            VerticalScrollBarVisibility="Never">
-                            <VerticalStackLayout
-                                Spacing="4"
-                                BindableLayout.ItemsSource="{Binding FilterRules}">
-                                <BindableLayout.ItemTemplate>
-                                    <DataTemplate x:DataType="models:FilterRule">
-                                        <Label
-                                            Text="{Binding DisplayKey}"
-                                            Style="{StaticResource FilterRowLabelStyle}"
-                                            HorizontalOptions="Start" />
-                                    </DataTemplate>
-                                </BindableLayout.ItemTemplate>
+            <SearchBar Placeholder="Search systems or talkgroups" Text="{Binding FilterSearch}" />
+            <Label Text="{Binding FilterMigrationStatus}" FontSize="12" />
+            <CollectionView ItemsSource="{Binding FilterRules}" HeightRequest="390" SelectionMode="None"
+                            ItemsUpdatingScrollMode="KeepScrollOffset" EmptyView="No matching systems or talkgroups.">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="models:FilterRule">
+                        <Grid ColumnDefinitions="*,Auto,Auto" Padding="2,4" ColumnSpacing="4">
+                            <VerticalStackLayout VerticalOptions="Center">
+                                <Label Text="{Binding DisplayKey}" LineBreakMode="WordWrap" />
+                                <Label Text="{Binding StateDescription}" FontSize="12" />
                             </VerticalStackLayout>
-                        </ScrollView>
-
-                        <Slider
-                            x:Name="FiltersScrollSlider"
-                            Grid.Row="1"
-                            Minimum="0"
-                            Maximum="400"
-                            Value="0"
-                            ThumbColor="{StaticResource Primary}"
-                            MinimumTrackColor="{StaticResource Primary}"
-                            MaximumTrackColor="{AppThemeBinding Light=#cbd5e1, Dark=#475569}"
-                            Margin="8,0,8,0"
-                            ValueChanged="OnFiltersScrollSliderValueChanged" />
-                    </Grid>
-
-                    <VerticalStackLayout
-                        Grid.Row="1"
-                        Grid.Column="1"
-                        Spacing="4"
-                        HorizontalOptions="Start"
-                        BindableLayout.ItemsSource="{Binding FilterRules}">
-                        <BindableLayout.ItemTemplate>
-                            <DataTemplate x:DataType="models:FilterRule">
-                                <Border
-                                    Style="{StaticResource FilterMuteChipStyle}"
-                                    BackgroundColor="{Binding MuteButtonBackgroundColor}"
-                                    Stroke="{AppThemeBinding Light=#9ca3af, Dark=#6b7280}">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnMuteFilterTapped" />
-                                    </Border.GestureRecognizers>
-                                    <Label
-                                        Text="{Binding MuteButtonText}"
-                                        Style="{StaticResource FilterActionChipTextStyle}"
-                                        TextColor="{Binding MuteButtonTextColor}" />
-                                </Border>
-                            </DataTemplate>
-                        </BindableLayout.ItemTemplate>
-                    </VerticalStackLayout>
-
-                    <VerticalStackLayout
-                        Grid.Row="1"
-                        Grid.Column="2"
-                        Spacing="4"
-                        HorizontalOptions="Start"
-                        BindableLayout.ItemsSource="{Binding FilterRules}">
-                        <BindableLayout.ItemTemplate>
-                            <DataTemplate x:DataType="models:FilterRule">
-                                <Border
-                                    Style="{StaticResource FilterDisableChipStyle}"
-                                    BackgroundColor="{Binding DisableButtonBackgroundColor}"
-                                    Stroke="{AppThemeBinding Light=#9ca3af, Dark=#6b7280}">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnDisableFilterTapped" />
-                                    </Border.GestureRecognizers>
-                                    <Label
-                                        Text="{Binding DisableButtonText}"
-                                        Style="{StaticResource FilterActionChipTextStyle}"
-                                        TextColor="{Binding DisableButtonTextColor}" />
-                                </Border>
-                            </DataTemplate>
-                        </BindableLayout.ItemTemplate>
-                    </VerticalStackLayout>
-                </Grid>
-                <Label Text="{Binding FilterPageSummary}" FontSize="12" />
-                <HorizontalStackLayout IsVisible="{Binding HasFilterPages}" Spacing="8">
-                    <Button Text="Previous" Clicked="OnPreviousFilterPageClicked"
-                            IsEnabled="{Binding CanShowPreviousFilterPage}" />
-                    <Button Text="Next" Clicked="OnNextFilterPageClicked"
-                            IsEnabled="{Binding CanShowNextFilterPage}" />
-                </HorizontalStackLayout>
-            </VerticalStackLayout>
+                            <Button Grid.Column="1" Text="{Binding MuteButtonText}" Clicked="OnMuteFilterClicked" />
+                            <Button Grid.Column="2" Text="{Binding DisableButtonText}" Clicked="OnDisableFilterClicked" />
+                        </Grid>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
                     </VerticalStackLayout>
                 </DataTemplate>
             </controls:DeferredContentView.ContentTemplate>

@@ -300,10 +300,10 @@ public sealed partial class DurableLiveQueue
     internal Task<Observation> ObserveWithPositionAsync(Run run, string id, DateTimeOffset? time, LiveCallSnapshot incoming,
         CancellationToken token, RecordingOrigin origin, bool existingOnly, Action<Exception>? report = null,
         TimeProvider? clock = null, string? recoveryWindowId = null, bool historyBaseline = false,
-        bool skipAutomatic = false) => InArrivalOrderAsync(() =>
+        bool skipAutomatic = false, Func<CallCardMetadata, bool>? excludeMetadata = null) => InArrivalOrderAsync(() =>
         {
             Task<Observation> Write() => WriteObservationAsync(run, id, time, incoming, token, origin, existingOnly,
-                recoveryWindowId, historyBaseline, skipAutomatic);
+                recoveryWindowId, historyBaseline, skipAutomatic, excludeMetadata);
             return report == null ? Write() : PersistObservationAsync(Write, report, token, clock);
         }, token);
 
@@ -331,7 +331,7 @@ public sealed partial class DurableLiveQueue
 
     private Task<Observation> WriteObservationAsync(Run run, string id, DateTimeOffset? time, LiveCallSnapshot incoming,
         CancellationToken token, RecordingOrigin origin, bool existingOnly, string? recoveryWindowId, bool historyBaseline,
-        bool skipAutomatic)
+        bool skipAutomatic, Func<CallCardMetadata, bool>? excludeMetadata)
     {
         // Signed URLs may contain credentials. Keep those on the in-memory card.
         return WithConnectionAsync<Observation>(token, db =>
@@ -392,6 +392,7 @@ public sealed partial class DurableLiveQueue
                 merged.RestoreSnapshot(savedSnapshot);
             merged.Observe(incoming, LiveCallState.NextVersion());
             var observed = merged.Read();
+            skipAutomatic |= excludeMetadata?.Invoke(observed.Metadata) == true;
             var url = DurableAudioUrl(observed.AudioUrl);
             var tag = observed.SignedReferenceTag;
             var changedReference = false;

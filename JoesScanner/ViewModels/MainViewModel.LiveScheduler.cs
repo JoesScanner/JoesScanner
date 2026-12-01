@@ -153,12 +153,13 @@ public partial class MainViewModel
         return true;
     }
 
-    private bool IsFilteredForPlayback(Guid? serverId, CallCardMetadata metadata) =>
-        _filterService.ShouldMute(serverId, string.IsNullOrWhiteSpace(metadata.Receiver) ? metadata.Radio : metadata.Receiver,
-            metadata.Site, metadata.Talkgroup);
+    private bool IsFilteredForPlayback(DurableLiveQueue.Run scope, CallCardMetadata metadata) =>
+        !_filterService.Evaluate(scope.ServerId, metadata, scope.Server).CanAutoplay;
 
     private async Task ApplyAutomaticAudioFiltersAsync()
     {
+        if (_filterClip is { } playingClip) RefreshLiveFilter(playingClip);
+        foreach (var card in KnownLiveCards().ToArray()) RefreshLiveFilter(card);
         RetirePlaybackLag();
         _automaticPreloads.Retire();
         UpdateQueueDerivedState();
@@ -167,8 +168,9 @@ public partial class MainViewModel
             return;
 
         var scopes = LiveQueueScopes();
+        var filters = scopes.ToDictionary(scope => scope.Owner, scope => _filterService.CaptureAutomaticFilter(scope.ServerId, scope.Server));
         var processing = _durableQueue.ProcessFilteredAsync(scopes, LocalRecoveryFloor,
-            candidate => candidate.Row.Snapshot is { } snapshot && IsFilteredForPlayback(candidate.Scope.ServerId, snapshot.Metadata),
+            candidate => candidate.Row.Snapshot is { } snapshot && filters[candidate.Scope.Owner](snapshot.Metadata),
             run!.Token);
         _pendingFilterProcessing = processing;
         if (_currentPlayingCall is { } playing && !_playbackRequests.HasManualSelection && IsFilteredForPlayback(playing))
@@ -200,7 +202,7 @@ public partial class MainViewModel
                 return [];
             var predicted = await _scheduler.ForecastAsync(_durableQueue, AutomaticQueueScopes(), LocalRecoveryFloor,
                 _livePlaybackPreferences, current, row => row.Row.Snapshot is { } snapshot &&
-                    !IsFilteredForPlayback(row.Scope.ServerId, snapshot.Metadata), _automaticAudioFilter, token);
+                    !IsFilteredForPlayback(row.Scope, snapshot.Metadata), _automaticAudioFilter, token);
             token.ThrowIfCancellationRequested();
             return predicted.Where(row => IsCurrentLiveScope(row.Scope)).Select(row =>
             {

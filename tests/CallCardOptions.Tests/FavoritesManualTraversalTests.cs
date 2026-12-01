@@ -122,10 +122,10 @@ internal static partial class IntelligentLivePlaybackTests
     private static async Task FavoritesFiltersAndLateAudioAsync(string path)
     {
         var player = new HandoffAudio();
-        var live = await OpenFavoritesAsync(path, player, (ServerA, "1"));
-        await live.AddForTestAsync("selected-muted", talkgroup: "1", previouslyPlayed: true);
-        await live.AddForTestAsync("muted", talkgroup: "1");
-        await live.AddForTestAsync("disabled", talkgroup: "1");
+        var live = await OpenFavoritesAsync(path, player, (ServerA, "1"), (ServerA, "selected-muted"), (ServerA, "muted"), (ServerA, "disabled"));
+        await live.AddForTestAsync("selected-muted", talkgroup: "selected-muted", previouslyPlayed: true);
+        await live.AddForTestAsync("muted", talkgroup: "muted");
+        await live.AddForTestAsync("disabled", talkgroup: "disabled");
         await live.AddForTestAsync("unavailable", talkgroup: "1", audio: false);
         await live.AddForTestAsync("late", talkgroup: "1", audio: false);
         await live.AddForTestAsync("failed-prepare", talkgroup: "1");

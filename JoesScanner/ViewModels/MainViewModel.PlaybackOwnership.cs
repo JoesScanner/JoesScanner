@@ -313,11 +313,11 @@ namespace JoesScanner.ViewModels
         }
 
         private bool IsFilteredForPlayback(CallItem item, bool allowFilteredPlayback = false) =>
-            !allowFilteredPlayback && _filterService.ShouldMute(item);
+            item.ExcludedFromLiveSession == LiveDisplayGeneration || !_filterService.Evaluate(item).CanPlay(allowFilteredPlayback);
 
         private async Task OnCallTappedAsync(CallItem? item, PlaybackCompletion? pinnedAttempt = null)
         {
-            if (item == null || _monitoring.Current is { IsActive: false } ||
+            if (item == null || IsFilteredForPlayback(item, true) || _monitoring.Current is { IsActive: false } ||
                 _playbackOwnership.Live is not { } live)
                 return;
 
@@ -337,7 +337,7 @@ namespace JoesScanner.ViewModels
             {
                 prepared = await PrepareManualAudioAsync(item, token);
                 if (!preparation.CanContinue || !_playbackOwnership.IsCurrent(live) || _monitoring.Current != run ||
-                    !traversal.IsEligibleIdentity)
+                    !traversal.IsEligibleIdentity || !_filterService.Evaluate(item).CanPresent)
                     return;
                 if (pinnedAttempt != null &&
                     (!ReferenceEquals(_activeLiveAttempt, pinnedAttempt) || !IsSelectableActivePin(item))) return;
@@ -678,8 +678,9 @@ namespace JoesScanner.ViewModels
                     if (!request.IsManual && scope == null)
                         return;
                     owner?.Validate();
+                    if (IsFilteredForPlayback(item, request.IsManual && _manualLiveTraversal?.IsFirst == true)) return;
                     if (request.IsManual && _manualLiveTraversal is { } traversal &&
-                        (!traversal.IsEligibleIdentity || IsFilteredForPlayback(item, traversal.IsFirst)))
+                        !traversal.IsEligibleIdentity)
                         return;
                     RequireCurrentRecordingAccount(item);
                     if (!request.IsManual && !AutomaticAudioIncludes(item))
@@ -705,6 +706,7 @@ namespace JoesScanner.ViewModels
                                 if (!ReferenceEquals(_nativeLiveCompletion, completion) || !request.CanContinue ||
                                     !_playbackOwnership.IsCurrent(live) || token.IsCancellationRequested || owner?.Token.IsCancellationRequested == true || completion.IsFinished)
                                     return;
+                                if (IsFilteredForPlayback(item, request.IsManual && _manualLiveTraversal?.IsFirst == true)) return;
                                 IsAutomaticActiveCard = !request.IsManual;
                                 PublishActiveLiveCard(item, completion);
                                 if (forecastFrom is { } choice && sourceRevision == _automaticAudioRevision &&

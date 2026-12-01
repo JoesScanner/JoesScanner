@@ -22,6 +22,40 @@ flowchart TD
     Commit --> Scheduler
 ```
 
+## System and talkgroup filtering
+
+A recording is owned by its recorder profile, archive and authorized account. Its recording ID identifies the transmission. Its filter membership is the recorder profile, system and talkgroup. Protected and credentialed archive discoveries and system rules are account scoped. Receiver, site and transmitting radio describe the capture. Moving between them never changes a talkgroup's membership.
+
+Use the recorder's system ID and target ID independently. Without an ID, use a normalized label in that component's namespace. A label matching one known stable identity can follow enrichment. A duplicate label cannot merge two stable IDs. A recording without system evidence has no system rule. Favorites and grouping retain their own established membership policies. Their choice of candidate is still subject to the Live filter.
+
+| Effective state | Automatic and traversal successors | Explicit Live tap | Live presentation and alerts |
+| --- | --- | --- | --- |
+| Normal | Eligible | Eligible | Present once at native start. Normal alert preferences apply. |
+| Muted | Skip | Eligible | Retain played cards with a mute indicator. Eligible address and transmission alerts still apply. |
+| Disabled | Skip | Skip | Remove existing cards from every Live projection and suppress new cards and alerts. |
+
+A talkgroup's explicit state overrides its system. Toggling off an effective restriction writes Normal for that row, including when the restriction was inherited. The catalog identifies explicit, inherited, migrated and default states. Disabling a row removes matching cards in place and retires pending audio. Re-enabling applies to future eligible recordings. Late metadata updates must not republish an excluded card. A captured manual sequence skips an excluded entry and proceeds from its cursor. The other cards keep their relative positions.
+
+A muted arrival has no new Live card until explicit playback starts from an eligible existing entry point such as an address alert. History remains an independent archive and can be searched and played subject to its own filters, access and entitlement. This supersedes the earlier description that both Disable and Mute retained cards for explicit Live review.
+
+```mermaid
+flowchart TD
+    observation[Recording metadata] --> identity[Recorder + System + Talkgroup]
+    identity --> evaluate{Effective filter}
+    evaluate -->|Disabled| exclude[Remove Live cards and skip pending audio]
+    evaluate -->|Muted| mute[Retain played card and allow explicit review]
+    evaluate -->|Normal| pending[Eligible hidden pending queue]
+    pending --> automatic[Automatic owner]
+    mute --> manual[Explicit manual owner]
+    manual --> native[Native start]
+    automatic --> native
+    native --> timeline[Prepend once or retain existing position]
+```
+
+### Saved rules and migration
+
+Version 3 uses separate storage keys for canonical rules and account-scoped discovery. Version 2 data is retained. The application uses local recording evidence containing actual system metadata to match a historical receiver/site/talkgroup path. Shared v2 discovery triples without system evidence cannot establish membership. Receiver and site rules can map to observed leaves within one evidenced system. A receiver rule spanning multiple systems remains unresolved. They cannot establish a system-wide default. A mapping requires agreement across the observed paths for that leaf and an unambiguous canonical destination for each path. New evidence can withdraw a derived mapping. Explicit v3 settings take precedence. Unresolved legacy rules remain in saved profiles and the editor reports them. New profiles include explicit Normal overrides and retained legacy entries.
+
 ## Manual Live playback
 
 The view supplies the actual ordered card collection for Combined, the selected recorder panel or Favorites. At the tap, capture the selected identity and the identities above it, walking toward index zero. Retain their card objects for audio acquisition and late metadata. The capture fixes membership and relative order even when arrivals, view switches or card eviction occur.
@@ -95,7 +129,7 @@ Live controls are Previous, Play/Pause, Stop, Next, Jump to Live and Audio Optio
 
 ## Audio and filters
 
-- Honor talkgroup Disable and Mute for automatic playback while retaining cards for explicit review.
+- Apply the Live filter decision at admission, preparation and native entry. A disabled recording is excluded from all Live surfaces.
 - Preserve the speed controls, including backlog catch-up and normal speed at Live.
 - Preserve Mix normally, Mix and duck, and Exclusive on mobile. Brief ducking is limited to three seconds. Release native player resources, session or focus leases, and temporary playback files at the appropriate boundary.
 - Honor the configured Pause or Continue behavior on wired or Bluetooth route disconnection. A route configured to pause requires explicit resume.

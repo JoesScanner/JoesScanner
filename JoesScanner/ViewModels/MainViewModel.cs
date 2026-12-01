@@ -1209,7 +1209,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                     return;
                 var update = notification.Read();
                 var observation = await SaveLiveObservationAsync(durable, notification.Id, null, update,
-                    RecordingOrigin.Unknown, existingOnly: true, token);
+                    RecordingOrigin.Unknown, existingOnly: true, token, skipAutomatic: !AudioEnabled);
                 call.ConfirmLiveAdmission(observation.ArrivalSequence.HasValue, observation.ConflictingRecordingTime);
                 if (observation.ConflictingRecordingTime)
                     return;
@@ -1229,7 +1229,9 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             if (call.LiveState is not { } incoming)
                 return;
             var snapshot = incoming.Read();
-            var skipAutomatic = !AudioEnabled || IsFilteredForPlayback(durable.ServerId, snapshot.Metadata);
+            if (IsCurrentLiveScope(durable))
+                _filterService.EnsureRulesForCall(call, new RecordingMetadataScope(durable.ServerId, durable.Server, durable.Protected, durable.Account).StorageKey);
+            var skipAutomatic = !AudioEnabled;
             var saved = await SaveLiveObservationAsync(durable, incoming.Id, call.RecordingTimeUtc, snapshot,
                 call.RecordingAccess?.Origin ?? RecordingOrigin.Unknown,
                 call.IsLiveUpdate && call.RecoveryWindowId == null && !call.IsListeningBaseline, token,
@@ -1266,9 +1268,15 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                     return;
                 }
 
-                _filterService.EnsureRulesForCall(call, new RecordingMetadataScope(durable.ServerId, durable.Server, durable.Protected, durable.Account).StorageKey);
-                call.IsMutedByFilter = _filterService.ShouldMute(call);
+                call.IsMutedByFilter = _filterService.Evaluate(call).IsMuted;
 
+                if (!_filterService.Evaluate(call).CanPresent)
+                {
+                    call.ExcludedFromLiveSession = LiveDisplayGeneration;
+                    RememberObservation(call);
+                    RequestQueueForLiveArrival("DisabledRecording");
+                    return;
+                }
                 try
                 {
                     _addressDetectionService.Apply(call);
@@ -1294,7 +1302,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             _durableQueue.ObserveWithPositionAsync(run, id, recordedAt, snapshot, token, origin, existingOnly,
                 ex => AppLog.Add(() => $"Live queue storage unavailable; retrying the recording ({ex.GetType().Name})."),
                 recoveryWindowId: recoveryWindowId, historyBaseline: historyBaseline,
-                skipAutomatic: skipAutomatic);
+                skipAutomatic: skipAutomatic, excludeMetadata: _filterService.CaptureAutomaticFilter(run.ServerId, run.Server));
 
         private Task StopMonitoringCoreAsync()
         {
@@ -1596,7 +1604,7 @@ private static string SpeedStepToLabel(double step)
                         call.IsHistory = isHistory;
 
 
-                    var isMutedByFilter = _filterService.ShouldMute(call);
+                    var isMutedByFilter = _filterService.Evaluate(call).IsMuted;
                     if (call.IsMutedByFilter != isMutedByFilter)
                         call.IsMutedByFilter = isMutedByFilter;
                 }
@@ -1645,11 +1653,23 @@ private static string SpeedStepToLabel(double step)
             var completion = new PlaybackCompletion { Pause = _livePause };
             completion.Bind(owner);
             var reachedNative = false;
-            var outcome = IsFilteredForPlayback(item, allowFilteredPlayback)
+            using var clip = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _filterClip = item;
+            _filterClipExplicit = request.IsManual && allowFilteredPlayback;
+            _filterClipLifetime = clip;
+            PlaybackOutcome outcome;
+            try
+            {
+                outcome = IsFilteredForPlayback(item, allowFilteredPlayback)
                 ? PlaybackOutcome.Skipped
                 : await PlaybackAttempt.RunAsync(() =>
-                    PlayAudioCoreAsync(item, request, completion, preparedAudio, () => reachedNative = true, forecastFrom, owner, token),
-                    token, ex => { if (owner?.Token.IsCancellationRequested != true) ReportPlaybackFailure(ex, request); }, completion);
+                    PlayAudioCoreAsync(item, request, completion, preparedAudio, () => reachedNative = true, forecastFrom, owner, clip.Token),
+                    clip.Token, ex => { if (owner?.Token.IsCancellationRequested != true) ReportPlaybackFailure(ex, request); }, completion);
+            }
+            finally
+            {
+                if (ReferenceEquals(clip, _filterClipLifetime)) { _filterClipLifetime = null; _filterClip = null; }
+            }
 
             if (owner?.Token.IsCancellationRequested == true)
                 return PlaybackOutcome.Canceled;
@@ -1851,6 +1871,10 @@ private static string SpeedStepToLabel(double step)
                 restored.MergeRecorderState(state);
             var alreadyPlayable = !string.IsNullOrWhiteSpace(existing.AudioUrl);
             var transcriptionChanged = existing.ApplyLiveUpdate();
+            if (ScopeOf(existing) is { } scope)
+                _filterService.EnsureRulesForCall(existing, new RecordingMetadataScope(scope.ServerId, scope.Server, scope.Protected, scope.Account).StorageKey);
+            RefreshLiveFilter(existing);
+            if (existing.ExcludedFromLiveSession == LiveDisplayGeneration) return;
             if (!alreadyPlayable && !string.IsNullOrWhiteSpace(existing.AudioUrl))
             {
                 UpdateQueueDerivedState();
@@ -1884,6 +1908,7 @@ private static string SpeedStepToLabel(double step)
 
 private void AddAddressAlertIfNew(CallItem call)
 {
+    if (call == null || call.ExcludedFromLiveSession == LiveDisplayGeneration || !_filterService.Evaluate(call).CanAlert) return;
     try
     {
         // MAUI/iOS requires collection mutations on the UI thread.

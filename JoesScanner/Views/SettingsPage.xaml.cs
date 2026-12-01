@@ -31,18 +31,6 @@ namespace JoesScanner.Views
         private bool _firstLayoutTraced;
         private Editor? LogEditor => LogBodyLayout?.Content?.FindByName<Editor>(nameof(LogEditor));
 
-        public static readonly BindableProperty FiltersTextTranslationXProperty = BindableProperty.Create(
-            nameof(FiltersTextTranslationX),
-            typeof(double),
-            typeof(SettingsPage),
-            0d);
-
-        public double FiltersTextTranslationX
-        {
-            get => (double)GetValue(FiltersTextTranslationXProperty);
-            set => SetValue(FiltersTextTranslationXProperty, value);
-        }
-
         // Profile UI is managed via a simple Picker plus a Manage menu.
 
         // Default constructor used by XAML.
@@ -299,21 +287,6 @@ namespace JoesScanner.Views
                 vm.ToggleDisableFilterCommand.Execute(rule);
         }
 
-        private async void OnFiltersScrollSliderValueChanged(object? sender, ValueChangedEventArgs e)
-        {
-            try
-            {
-                FiltersTextTranslationX = -e.NewValue;
-
-                if (FiltersBodyLayout.Content?.FindByName<ScrollView>("FiltersTextScrollView") is { } scroll)
-                    await scroll.ScrollToAsync(e.NewValue, 0, false);
-            }
-            catch
-            {
-            }
-        }
-
-
         protected override void OnAppearing()
         {
             var started = Stopwatch.GetTimestamp();
@@ -348,13 +321,6 @@ namespace JoesScanner.Views
             var elapsed = Stopwatch.GetElapsedTime(started);
             AppLog.Add(() => $"Settings timing: SettingsPage.OnAppearing base={baseElapsed.TotalMilliseconds:F1} ms, binding subscription={bindingElapsed.TotalMilliseconds:F1} ms, total={elapsed.TotalMilliseconds:F1} ms.");
         }
-
-        private void OnFilterTextSliderValueChanged(object sender, ValueChangedEventArgs e)
-        {
-            // The filter rows bind directly to FilterTextHorizontalTranslation on the page view model.
-            // No imperative scroll synchronization is needed here.
-        }
-
 
         // Handler for the Close button in the header.
         // Discards unsaved connection changes and then navigates back.
@@ -1018,19 +984,6 @@ private void OnFiltersHeaderTapped(object sender, EventArgs e)
     if (BindingContext is SettingsViewModel vm)
         vm.SetSettingsCardOpenState("Filters", FiltersBodyLayout.IsVisible);
 }
-
-private void OnPreviousFilterPageClicked(object? sender, EventArgs e)
-{
-    if (BindingContext is SettingsViewModel vm)
-        vm.MoveFilterPage(-1);
-}
-
-private void OnNextFilterPageClicked(object? sender, EventArgs e)
-{
-    if (BindingContext is SettingsViewModel vm)
-        vm.MoveFilterPage(1);
-}
-
 
 private void OnAudioFiltersHeaderTapped(object sender, EventArgs e)
 {

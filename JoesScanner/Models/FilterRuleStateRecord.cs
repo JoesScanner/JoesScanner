@@ -13,6 +13,11 @@ namespace JoesScanner.Models
         public string Site { get; set; } = string.Empty;
         public string Talkgroup { get; set; } = string.Empty;
 
+        // Version 3 profiles store canonical components, including explicit Normal overrides.
+        public int Version { get; set; }
+        public string SystemKey { get; set; } = string.Empty;
+        public string GroupKey { get; set; } = string.Empty;
+
         public bool IsMuted { get; set; }
         public bool IsDisabled { get; set; }
 

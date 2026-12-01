@@ -75,12 +75,14 @@ public partial class MainViewModel
                 }
             }
             var discoveryScopes = new Dictionary<Guid, string>();
+            var accountScopes = new HashSet<Guid>();
             foreach (var profile in _profiles.Where(profile => !profile.DirectoryBlocked))
             {
                 try
                 {
                     var access = CallHistoryService.CaptureRecorderAccess(_settingsService, new(profile.Id, profile.Endpoint));
                     discoveryScopes.Add(profile.Id, access.MetadataKey);
+                    if (access.Protected || access.Account != null) accountScopes.Add(profile.Id);
                 }
                 catch (Exception ex) when (ex is CredentialStorageException or RecordingAccessException)
                 {
@@ -88,7 +90,7 @@ public partial class MainViewModel
                 }
             }
             _filterService.ConfigureRecorderScopes(_profiles.Select(profile => (profile.Id, profile.Endpoint, profile.FilterKey)),
-                _settingsService.ServerUrl, discoveryScopes);
+                _settingsService.ServerUrl, discoveryScopes, accountScopes);
             SetLiveAudioRecorders(_profiles.Select(profile => (profile.Id, profile.Name, profile.Enabled)));
             Favorites.SetProfiles(_profiles);
         }
@@ -586,7 +588,7 @@ public partial class MainViewModel
                 if (ReferenceEquals(previousSnapshots[i], snapshot))
                     continue;
                 var saved = await SaveLiveObservationAsync(scope, state.Id, card.RecordingTimeUtc, snapshot, RecordingOrigin.Unknown,
-                    existingOnly: true, timeout.Token, skipAutomatic: !AudioEnabled || _filterService.ShouldMute(card));
+                    existingOnly: true, timeout.Token, skipAutomatic: !AudioEnabled);
                 playbackChanged |= saved.PlaybackChanged;
             }
             await MainThread.InvokeOnMainThreadAsync(() =>
