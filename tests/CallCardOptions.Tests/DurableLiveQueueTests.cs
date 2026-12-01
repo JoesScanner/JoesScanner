@@ -17,6 +17,7 @@ internal static class DurableLiveQueueTests
             await RestartAndFailureAsync(database);
             await StopJumpAndEntitlementAsync(database);
             await ProtectedProvenanceAsync(database);
+            await ExcludedAfterRecoveryAsync(new Paths(Path.Combine(directory.FullName, "filter-restart.db")));
             await FreshListeningBoundaryAsync(new Paths(Path.Combine(directory.FullName, "session.db")));
             await MigrateV4Async(new Paths(Path.Combine(directory.FullName, "v4.db")));
         }
@@ -25,6 +26,34 @@ internal static class DurableLiveQueueTests
             SqliteConnection.ClearAllPools();
             directory.Delete(recursive: true);
         }
+    }
+
+    private static async Task ExcludedAfterRecoveryAsync(Paths database)
+    {
+        var recorder = Guid.NewGuid();
+        var scope = new DurableLiveQueue.Run(Server, 1, null, ServerId: recorder);
+        var queue = new DurableLiveQueue(database);
+        await queue.OpenAsync(scope, Start, default);
+        var filters = new FilterService();
+        filters.ConfigureRecorderScopes([(recorder, Server, recorder.ToString("N"))], Server);
+        var metadata = new CallCardMetadata { SystemId = "S", TalkgroupId = "17", Receiver = "east" };
+        var call = new LiveCallSnapshot(metadata, null, CallCardIdFallback.None, Server + "/a.mp3");
+        await queue.ObserveAsync(scope, "excluded", Start, call, default, RecordingOrigin.Live);
+        filters.ApplyStateRecords([new FilterRuleStateRecord { Version = 3, SystemKey = "id:S", GroupKey = "id:17", IsDisabled = true }], true);
+        var whenDisabled = filters.CaptureAutomaticFilter(recorder);
+        filters.ApplyStateRecords([], true);
+        var correction = call with { Metadata = new() { Receiver = "west" }, Transcription = "corrected" };
+        await queue.ObserveWithPositionAsync(scope, "excluded", Start, correction, default, RecordingOrigin.Live,
+            existingOnly: true, excludeMetadata: whenDisabled);
+        var recovered = new DurableLiveQueue(database);
+        var resumed = scope with { Owner = 2 };
+        await recovered.OpenAsync(resumed, Start.AddSeconds(2), default);
+        await recovered.ObserveAsync(resumed, "excluded", Start, call, default, RecordingOrigin.Live);
+        await recovered.ObserveAsync(resumed, "fresh", Start.AddSeconds(3), call, default, RecordingOrigin.Live);
+        Check(!await recovered.IsPendingAsync(resumed, "excluded", 0, default) &&
+            (await recovered.NextAsync(resumed, 0, default))?.Id == "fresh",
+            "A sparse revision must filter the merged identity and keep its exclusion through Enable, reopen and redelivery.");
+        Console.WriteLine("PASS Sparse metadata after Disable, immediate Enable and restart retain the excluded identity and admit the fresh call");
     }
 
     private static async Task FreshListeningBoundaryAsync(Paths database)
