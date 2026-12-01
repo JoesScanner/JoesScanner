@@ -194,6 +194,20 @@ SyncSettingsProfileNameDropdownFromDraft();
         }
         public string FilterMigrationStatus { get; private set; } = "";
 
+        private double _filterTextHorizontalOffset;
+        public double FilterTextHorizontalOffset
+        {
+            get => _filterTextHorizontalOffset;
+            set
+            {
+                if (_filterTextHorizontalOffset == value) return;
+                _filterTextHorizontalOffset = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(FilterTextHorizontalTranslation));
+            }
+        }
+        public double FilterTextHorizontalTranslation => -FilterTextHorizontalOffset;
+
 
 
         // Connection fields
