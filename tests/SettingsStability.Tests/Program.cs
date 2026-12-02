@@ -18,10 +18,11 @@ static void FilterRowPresentation()
     using var xaml = typeof(FilterProfileSchemaTests).Assembly.GetManifestResourceStream("SettingsPage.xaml")!;
     var page = XDocument.Load(xaml);
     XNamespace maui = "http://schemas.microsoft.com/dotnet/2021/maui";
+    XNamespace controls = "clr-namespace:JoesScanner.Views.Controls";
     var list = page.Descendants(maui + "CollectionView").Single(x => (string?)x.Attribute("ItemsSource") == "{Binding FilterRules}");
     foreach (var action in new[] { "Mute", "Disable" })
     {
-        var button = list.Descendants(maui + "Button").Single(x => (string?)x.Attribute("Text") == $"{{Binding {action}ButtonText}}");
+        var button = list.Descendants(controls + "FilterActionButton").Single(x => (string?)x.Attribute("Text") == $"{{Binding {action}ButtonText}}");
         Check((string?)button.Attribute("BackgroundColor") == $"{{Binding {action}ButtonBackgroundColor}}" &&
             (string?)button.Attribute("TextColor") == $"{{Binding {action}ButtonTextColor}}",
             $"{action} must reflect the effective filter state in the native button.");

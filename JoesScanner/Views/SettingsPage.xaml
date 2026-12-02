@@ -475,11 +475,11 @@
                                                HorizontalOptions="Start" />
                                     </HorizontalStackLayout>
                                 </Grid>
-                                <Button Grid.Column="1" Style="{StaticResource FilterMuteButtonStyle}" HorizontalOptions="Fill"
+                                <controls:FilterActionButton Grid.Column="1" Style="{StaticResource FilterMuteButtonStyle}" HorizontalOptions="Fill"
                                         Text="{Binding MuteButtonText}" TextColor="{Binding MuteButtonTextColor}"
                                         BackgroundColor="{Binding MuteButtonBackgroundColor}" BorderColor="{Binding MuteButtonBorderColor}"
                                         SemanticProperties.Hint="{Binding DisplayKey}" Clicked="OnMuteFilterClicked" />
-                                <Button Grid.Column="2" Style="{StaticResource FilterDisableButtonStyle}" HorizontalOptions="Fill"
+                                <controls:FilterActionButton Grid.Column="2" Style="{StaticResource FilterDisableButtonStyle}" HorizontalOptions="Fill"
                                         Text="{Binding DisableButtonText}" TextColor="{Binding DisableButtonTextColor}"
                                         BackgroundColor="{Binding DisableButtonBackgroundColor}" BorderColor="{Binding DisableButtonBorderColor}"
                                         SemanticProperties.Hint="{Binding DisplayKey}" Clicked="OnDisableFilterClicked" />

@@ -150,11 +150,11 @@
     </Style>
 
     <Style x:Key="FilterMuteButtonStyle" TargetType="Button" BasedOn="{StaticResource FilterActionButtonStyle}">
-        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Padding" Value="2,0" />
     </Style>
 
     <Style x:Key="FilterDisableButtonStyle" TargetType="Button" BasedOn="{StaticResource FilterActionButtonStyle}">
-        <Setter Property="Padding" Value="9,0" />
+        <Setter Property="Padding" Value="2,0" />
     </Style>
 
     <Style x:Key="FilterActionChipStyle" TargetType="Border">
