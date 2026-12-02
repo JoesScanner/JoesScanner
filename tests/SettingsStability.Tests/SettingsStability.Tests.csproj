@@ -13,6 +13,7 @@
     <Compile Include="../../JoesScanner/Models/CallCardMetadata.cs" />
     <Compile Include="../../JoesScanner/Models/CallCardLayout.cs" />
     <Compile Include="../../JoesScanner/Services/FavoriteRecords.cs" />
+    <EmbeddedResource Include="../../JoesScanner/Views/SettingsPage.xaml" LogicalName="SettingsPage.xaml" />
     <Compile Include="../../JoesScanner/Models/FilterRule.cs" Link="FilterRule.cs" />
     <Compile Include="../../JoesScanner/Models/FilterRuleStateRecord.cs" Link="FilterRuleStateRecord.cs" />
     <Compile Include="../../JoesScanner/Models/FilterProfile.cs" Link="FilterProfile.cs" />

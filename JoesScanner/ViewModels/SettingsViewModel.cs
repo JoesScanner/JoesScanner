@@ -52,8 +52,7 @@ namespace JoesScanner.ViewModels
         private int _filterCardVersion;
         private int _filterRefreshPending;
         private bool _filterRefreshRunning;
-        private bool _tryFilterSeed;
-        private Task? _filterSeedTask;
+        private string? _filterSeedScope;
 
 
         private bool _deferredUiLoaded;
@@ -791,7 +790,7 @@ SyncSettingsProfileNameDropdownFromDraft();
             _filterCardVersion++;
             if (isOpen)
             {
-                _tryFilterSeed = true;
+                _filterSeedScope = null;
                 QueueFilterCatalogRefresh();
             }
             else
@@ -843,11 +842,12 @@ SyncSettingsProfileNameDropdownFromDraft();
                     PublishFilterCatalog();
                     AppLog.Add(() => $"Settings: filter catalog rows={catalog.Count}, visible={FilterRules.Count}, build={buildTime.TotalMilliseconds:F0} ms, publish={Stopwatch.GetElapsedTime(publishStart).TotalMilliseconds:F0} ms.");
 
-                    if (_tryFilterSeed)
+                    // A live arrival can create a partial catalog before the user opens Settings.
+                    // Bring in the selected archive's cached evidence once for this opening and scope.
+                    if (access != null && _filterSeedScope != access.MetadataKey)
                     {
-                        _tryFilterSeed = false;
-                        if (catalog.Count == 0 && _filterSeedTask?.IsCompleted != false)
-                            _filterSeedTask = Task.Run(() => SeedFiltersFromObservedAsync(serverUrl));
+                        _filterSeedScope = access.MetadataKey;
+                        _ = Task.Run(() => SeedFiltersFromObservedAsync(serverUrl, access));
                     }
                 }
             }
@@ -885,32 +885,19 @@ SyncSettingsProfileNameDropdownFromDraft();
             }
         }
 
-        private async Task SeedFiltersFromObservedAsync(string? serverUrl)
+        private async Task SeedFiltersFromObservedAsync(string serverUrl, HistoryRecorderAccess access)
         {
             try
             {
-                var selected = CallHistoryService.SelectedSavedRecorder(_settings);
-                if (selected == null || selected.Endpoint != ScannerConnectionStore.Normalize(serverUrl))
-                    return;
-                var access = CallHistoryService.CaptureRecorderAccess(_settings, selected);
                 using var lifetime = access.Link(CancellationToken.None);
 
-                // Always seed from the local calls database first so the card can populate immediately from
-                // what this device has already discovered, even when the auth server is unavailable.
-                try
-                {
-                    var localObserved = await _authObservedTriplesSyncService.GetLocalObservedAsync(access, DateTime.MinValue, lifetime.Token);
-                    if (localObserved != null && localObserved.Count > 0)
-                    {
-                        _filterService.SeedFromObservedTriples(localObserved, serverUrl, access.MetadataKey, access.TryPublish);
-                    }
-
-                }
-                catch
-                {
-                }
-
-
+                var observed = await _authObservedTriplesSyncService.GetLocalObservedAsync(access, DateTime.MinValue, lifetime.Token);
+                if (observed.Count > 0)
+                    _filterService.SeedFromObservedTriples(observed, serverUrl, access.MetadataKey, access.TryPublish);
+            }
+            catch (OperationCanceledException) when (access.Retired)
+            {
+                // Changing recorder or account retires its pending read.
             }
             catch (Exception ex)
             {

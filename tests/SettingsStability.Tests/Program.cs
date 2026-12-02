@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Xml.Linq;
 using JoesScanner.Helpers;
 using JoesScanner.Models;
 using JoesScanner.Services;
@@ -7,9 +8,31 @@ PublishedWindowsPreferencesTests.Run();
 var filters = FilterService.Instance;
 RepeatedCallsDoNotInvalidateTheCatalog();
 SystemFilterTests.Run();
+FilterRowPresentation();
 await DiscoveryContinuesWhileStorageIsBlocked();
 await FirstOpenReusesOnlyMatchingSuccessfulPreparation();
 await FilterProfileSchemaTests.RunAsync();
+
+static void FilterRowPresentation()
+{
+    using var xaml = typeof(FilterProfileSchemaTests).Assembly.GetManifestResourceStream("SettingsPage.xaml")!;
+    var page = XDocument.Load(xaml);
+    XNamespace maui = "http://schemas.microsoft.com/dotnet/2021/maui";
+    var list = page.Descendants(maui + "CollectionView").Single(x => (string?)x.Attribute("ItemsSource") == "{Binding FilterRules}");
+    foreach (var action in new[] { "Mute", "Disable" })
+    {
+        var button = list.Descendants(maui + "Button").Single(x => (string?)x.Attribute("Text") == $"{{Binding {action}ButtonText}}");
+        Check((string?)button.Attribute("BackgroundColor") == $"{{Binding {action}ButtonBackgroundColor}}" &&
+            (string?)button.Attribute("TextColor") == $"{{Binding {action}ButtonTextColor}}",
+            $"{action} must reflect the effective filter state in the native button.");
+    }
+
+    var status = list.Descendants(maui + "Label").Single(x => (string?)x.Attribute("Text") == "{Binding StateDescription}");
+    Check((string?)status.Attribute("IsVisible") == "{Binding IsSystemRow}" &&
+        new FilterRule { Level = FilterLevel.System }.IsSystemRow && !new FilterRule { Level = FilterLevel.Talkgroup }.IsSystemRow,
+        "Only system rows should display a separate status line.");
+    Console.WriteLine("PASS Filter buttons bind effective colors and only system rows display status text");
+}
 
 static async Task FirstOpenReusesOnlyMatchingSuccessfulPreparation()
 {

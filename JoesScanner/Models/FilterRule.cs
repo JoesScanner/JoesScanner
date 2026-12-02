@@ -35,6 +35,8 @@
         private DateTime _lastSeenUtc;
 
         // Filter level that determines if the rule applies at receiver, site, or talkgroup level.
+        public bool IsSystemRow => Level == FilterLevel.System;
+
         public FilterLevel Level
         {
             get => _level;
@@ -45,6 +47,7 @@
 
                 _level = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(IsSystemRow));
                 OnPropertyChanged(nameof(DisplayKey));
             }
         }

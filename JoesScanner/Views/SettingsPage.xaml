@@ -452,7 +452,7 @@
                 </Label.Triggers>
             </Label>
             <VerticalStackLayout Spacing="6">
-                <Grid ColumnDefinitions="*,76,78" ColumnSpacing="6">
+                <Grid ColumnDefinitions="*,54,62" ColumnSpacing="6">
                     <Label Text="System &gt; Talkgroup" FontSize="13" FontAttributes="Bold" VerticalOptions="Center" />
                     <Label Grid.Column="1" Text="Mute" FontSize="13" FontAttributes="Bold"
                            HorizontalOptions="Center" HorizontalTextAlignment="Center" VerticalOptions="Center" />
@@ -467,38 +467,31 @@
                     </CollectionView.ItemsLayout>
                     <CollectionView.ItemTemplate>
                         <DataTemplate x:DataType="models:FilterRule">
-                            <Grid ColumnDefinitions="*,76,78" ColumnSpacing="6">
+                            <Grid ColumnDefinitions="*,54,62" ColumnSpacing="6">
                                 <Grid IsClippedToBounds="True">
                                     <HorizontalStackLayout Spacing="0"
                                         TranslationX="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=FilterTextHorizontalTranslation, x:DataType=vm:SettingsViewModel}">
-                                        <Label Text="{Binding DisplayKey}" Style="{StaticResource FilterRowLabelStyle}"
-                                               HorizontalOptions="Start" />
+                                        <VerticalStackLayout>
+                                            <Label Text="{Binding DisplayKey}" Style="{StaticResource FilterRowLabelStyle}"
+                                                   ToolTipProperties.Text="{Binding StateDescription}" SemanticProperties.Hint="{Binding StateDescription}" />
+                                            <Label Text="{Binding StateDescription}" FontSize="12" IsVisible="{Binding IsSystemRow}" />
+                                        </VerticalStackLayout>
                                     </HorizontalStackLayout>
                                 </Grid>
-                                <Border Grid.Column="1" Style="{StaticResource FilterMuteChipStyle}"
-                                        BackgroundColor="{Binding MuteButtonBackgroundColor}"
-                                        Stroke="{AppThemeBinding Light=#9ca3af, Dark=#6b7280}">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnMuteFilterTapped" />
-                                    </Border.GestureRecognizers>
-                                    <Label Text="{Binding MuteButtonText}" Style="{StaticResource FilterActionChipTextStyle}"
-                                           TextColor="{Binding MuteButtonTextColor}" />
-                                </Border>
-                                <Border Grid.Column="2" Style="{StaticResource FilterDisableChipStyle}"
-                                        BackgroundColor="{Binding DisableButtonBackgroundColor}"
-                                        Stroke="{AppThemeBinding Light=#9ca3af, Dark=#6b7280}">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnDisableFilterTapped" />
-                                    </Border.GestureRecognizers>
-                                    <Label Text="{Binding DisableButtonText}" Style="{StaticResource FilterActionChipTextStyle}"
-                                           TextColor="{Binding DisableButtonTextColor}" />
-                                </Border>
+                                <Button Grid.Column="1" Style="{StaticResource FilterMuteButtonStyle}" HorizontalOptions="Fill"
+                                        Text="{Binding MuteButtonText}" TextColor="{Binding MuteButtonTextColor}"
+                                        BackgroundColor="{Binding MuteButtonBackgroundColor}" BorderColor="{Binding MuteButtonBorderColor}"
+                                        SemanticProperties.Hint="{Binding DisplayKey}" Clicked="OnMuteFilterClicked" />
+                                <Button Grid.Column="2" Style="{StaticResource FilterDisableButtonStyle}" HorizontalOptions="Fill"
+                                        Text="{Binding DisableButtonText}" TextColor="{Binding DisableButtonTextColor}"
+                                        BackgroundColor="{Binding DisableButtonBackgroundColor}" BorderColor="{Binding DisableButtonBorderColor}"
+                                        SemanticProperties.Hint="{Binding DisplayKey}" Clicked="OnDisableFilterClicked" />
                             </Grid>
                         </DataTemplate>
                     </CollectionView.ItemTemplate>
                 </CollectionView>
 
-                <Grid ColumnDefinitions="*,76,78" ColumnSpacing="6">
+                <Grid ColumnDefinitions="*,54,62" ColumnSpacing="6">
                     <Slider Minimum="0" Maximum="400" Value="{Binding FilterTextHorizontalOffset, Mode=TwoWay}"
                             ThumbColor="{StaticResource Primary}" MinimumTrackColor="{StaticResource Primary}"
                             MaximumTrackColor="{AppThemeBinding Light=#cbd5e1, Dark=#475569}"
