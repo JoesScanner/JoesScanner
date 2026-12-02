@@ -27,11 +27,9 @@ static void FilterRowPresentation()
             $"{action} must reflect the effective filter state in the native button.");
     }
 
-    var status = list.Descendants(maui + "Label").Single(x => (string?)x.Attribute("Text") == "{Binding StateDescription}");
-    Check((string?)status.Attribute("IsVisible") == "{Binding IsSystemRow}" &&
-        new FilterRule { Level = FilterLevel.System }.IsSystemRow && !new FilterRule { Level = FilterLevel.Talkgroup }.IsSystemRow,
-        "Only system rows should display a separate status line.");
-    Console.WriteLine("PASS Filter buttons bind effective colors and only system rows display status text");
+    Check(!list.Descendants().Attributes().Any(a => a.Value.Contains("StateDescription", StringComparison.Ordinal)),
+        "Filter rows should present their state through the action buttons.");
+    Console.WriteLine("PASS Filter buttons show effective colors without separate state captions");
 }
 
 static async Task FirstOpenReusesOnlyMatchingSuccessfulPreparation()

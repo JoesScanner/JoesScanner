@@ -471,11 +471,8 @@
                                 <Grid IsClippedToBounds="True">
                                     <HorizontalStackLayout Spacing="0"
                                         TranslationX="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=FilterTextHorizontalTranslation, x:DataType=vm:SettingsViewModel}">
-                                        <VerticalStackLayout>
-                                            <Label Text="{Binding DisplayKey}" Style="{StaticResource FilterRowLabelStyle}"
-                                                   ToolTipProperties.Text="{Binding StateDescription}" SemanticProperties.Hint="{Binding StateDescription}" />
-                                            <Label Text="{Binding StateDescription}" FontSize="12" IsVisible="{Binding IsSystemRow}" />
-                                        </VerticalStackLayout>
+                                        <Label Text="{Binding DisplayKey}" Style="{StaticResource FilterRowLabelStyle}"
+                                               HorizontalOptions="Start" />
                                     </HorizontalStackLayout>
                                 </Grid>
                                 <Button Grid.Column="1" Style="{StaticResource FilterMuteButtonStyle}" HorizontalOptions="Fill"
