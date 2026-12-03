@@ -91,9 +91,16 @@ internal static class SystemFilterTests
         var upgraded = FavoriteTalkgroupIdentity.From(numeric.CardMetadata)!;
         if (service.ResolveFavorite(a, oldFavorite) != upgraded || service.ResolveFavorite(b, oldFavorite) == upgraded)
             throw new Exception("The unique recorder-scoped Favorite did not follow the numeric IDs.");
+        if (service.ResolveFavoriteAlias(a, oldFavorite) != upgraded || service.ResolveFavoriteAlias(b, oldFavorite) != null ||
+            service.ResolveFavoriteAlias(a, oldFavorite with { Receiver = "label:UNRELATED" }) != null)
+            throw new Exception("Alias retirement requires the scoped, co-observed receiver and numeric tuple.");
+        var unrelatedSite = numeric with { CardMetadata = numeric.CardMetadata with { Site = "far", SiteId = "29", Receiver = "other" } };
+        service.EnsureRulesForCall(unrelatedSite);
+        if (service.ResolveFavoriteAlias(a, oldFavorite with { Site = "label:FAR" }) != null)
+            throw new Exception("Independent site and receiver evidence cannot prove a single matching tuple.");
         var collision = Card(a,"4","9","rx-a","east","Mountain","Weather");
         service.EnsureRulesForCall(collision);
-        if (service.ResolveFavorite(a, oldFavorite) == upgraded || service.ResolveFavorite(a, oldFavorite).System != oldFavorite.System)
+        if (service.ResolveFavoriteAlias(a, oldFavorite) != null || service.ResolveFavorite(a, oldFavorite) == upgraded || service.ResolveFavorite(a, oldFavorite).System != oldFavorite.System)
             throw new Exception("A shared system label must retire the tentative Favorite match.");
         var migrated = new FilterService();
         migrated.ConfigureRecorderScopes([(a,first,"stored-legacy")],first);

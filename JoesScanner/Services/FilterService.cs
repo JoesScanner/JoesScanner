@@ -34,7 +34,7 @@ internal sealed class FilterService
     private sealed record Scope(string Profile, string Archive, string Rules);
     internal readonly record struct Key(string System, string Group);
     private sealed record Entry(string System, string Group, string SystemLabel, string GroupLabel, string Receiver, string Site,
-        string? FavoriteSiteId = null, string? FavoriteSiteLabel = null);
+        string? FavoriteSiteId = null, string? FavoriteSiteLabel = null, string? FavoriteReceiver = null);
     private sealed record Saved(FilterRuleStateRecord[] Rules, FilterRuleStateRecord[] Legacy);
     private sealed class Catalog
     {
@@ -204,7 +204,7 @@ internal sealed class FilterService
         if (group.Length == 0) return null;
         return new(system, group, m.System ?? m.SystemId ?? "", m.Talkgroup ?? m.TalkgroupId ?? "", receiver ?? "", site ?? "",
             string.IsNullOrWhiteSpace(m.SiteId) ? null : Component(m.SiteId, null),
-            string.IsNullOrWhiteSpace(m.Site) ? null : Component(null, m.Site));
+            string.IsNullOrWhiteSpace(m.Site) ? null : Component(null, m.Site), Component(null, m.Receiver));
     }
     internal FavoriteTalkgroupIdentity ResolveFavorite(Guid recorder, FavoriteTalkgroupIdentity identity)
     {
@@ -218,6 +218,38 @@ internal sealed class FilterService
             if (catalog.SiteIds.TryGetValue((key.System, site), out var matches) && matches.Count == 1)
                 site = matches.First();
             return identity with { System = key.System, Talkgroup = key.Group, Site = site };
+        }
+    }
+
+    internal FavoriteTalkgroupIdentity? ResolveFavoriteAlias(Guid recorder, FavoriteTalkgroupIdentity identity)
+    {
+        if (identity.System.Length == 0 || identity.Talkgroup.Length == 0 ||
+            !(identity.System.StartsWith("label:", StringComparison.Ordinal) ||
+              identity.Site.StartsWith("label:", StringComparison.Ordinal) ||
+              identity.Talkgroup.StartsWith("label:", StringComparison.Ordinal)))
+            return null;
+
+        lock (_gate)
+        {
+            if (!_recorders.TryGetValue(recorder, out var scope))
+                return null;
+            var resolved = ResolveFavorite(recorder, identity);
+            if (resolved == identity || !resolved.System.StartsWith("id:", StringComparison.Ordinal) ||
+                !resolved.Talkgroup.StartsWith("id:", StringComparison.Ordinal) ||
+                (Get(scope).SiteIds.TryGetValue((resolved.System, identity.Site), out var sites) && sites.Count > 1))
+                return null;
+
+            // Require one actual recorder observation tying the aliases to the same
+            // system, site, receiver and target. Independent label indexes alone
+            // could otherwise join a site from one call to a target from another.
+            bool witnessed = Get(scope).Entries.Any(row =>
+                row.System == resolved.System && row.Group == resolved.Talkgroup &&
+                (row.FavoriteReceiver ?? Component(null, row.Receiver)) == identity.Receiver &&
+                (row.FavoriteSiteId ?? row.FavoriteSiteLabel ?? Component(null, row.Site)) == resolved.Site &&
+                (identity.System == resolved.System || Component(null, row.SystemLabel) == identity.System) &&
+                (identity.Site == resolved.Site || row.FavoriteSiteLabel == identity.Site) &&
+                (identity.Talkgroup == resolved.Talkgroup || Component(null, row.GroupLabel) == identity.Talkgroup));
+            return witnessed ? resolved : null;
         }
     }
 

@@ -78,7 +78,8 @@ internal static class FavoritesTests
         favorites.SetValue(owner, legacy with { Label = "My label", GroupId = group.Id });
         northCall.CardMetadata = archived with { TalkgroupId = "99" };
         var numeric = FavoriteTalkgroupIdentity.From(northCall.CardMetadata)!;
-        favorites.UseIdentityCatalog((server, id) => server == north.Id && id == legacy.Identity ? numeric : id);
+        favorites.UseIdentityCatalog((server, id) => server == north.Id && id == legacy.Identity ? numeric : id,
+            (server, id) => server == north.Id && id == legacy.Identity ? numeric : null);
         Check(favorites.IsSaved(northCall) && favorites.Contains(northCall) && favorites.LiveAudioMembership.Contains((north.Id, numeric)),
             "New numeric metadata must reach the card, Favorites view and audio membership.");
         favorites.SetCall(owner, northCall, true);
@@ -115,9 +116,9 @@ internal static class FavoritesTests
         db.Apply(concurrentOwner, new(96,
             [new(first.Id, sent.MutationId, true, new(1, sent.MutationId, first, false))],
             [new(4, "old-save", original, false)], null));
-        db.ReconcileFirstSaves(concurrentOwner, (_, id) => id);
+        db.ReconcileAliases(concurrentOwner, (_, id) => id);
         Check(db.Prepare(concurrentOwner, 5).Length == 0, "An ambiguous label cannot retire either Favorite.");
-        db.ReconcileFirstSaves(concurrentOwner, (key, id) => key == "d:981" && id == old ? rich : id);
+        db.ReconcileAliases(concurrentOwner, (key, id) => key == "d:981" && id == old ? rich : id);
         var retirement = db.Prepare(concurrentOwner, 5).Single();
         Check(retirement.Deleted && retirement.Value == first && retirement.ExpectedRevision == 1 &&
             db.Read(concurrentOwner).Values.Single() == original,
@@ -125,9 +126,43 @@ internal static class FavoritesTests
         var edited = first with { Label = "Another device's edit" };
         db.Apply(concurrentOwner, new(96,
             [new(first.Id, retirement.MutationId, false, new(2, "newer-edit", edited, false))], [], null));
-        db.ReconcileFirstSaves(concurrentOwner, (_, id) => id == old ? rich : id);
+        db.ReconcileAliases(concurrentOwner, (_, id) => id == old ? rich : id);
         Check(db.Read(concurrentOwner).Values.Contains(edited) && db.Read(concurrentOwner).Conflicts.Length == 1 &&
             db.Prepare(concurrentOwner, 5).Length == 0, "Reconciliation must preserve racing edits and stop on conflict.");
+        // Neither wire record originated on this device. Preserve the released key and
+        // copy compatible metadata before acknowledging a retirement at the downloaded revision.
+        var labels = old with { System = "label:COUNTY", Site = "label:HILL" };
+        var releasedValue = FavoriteValue.Talkgroup("d:981", labels, "Dispatch");
+        var enrichedValue = first with { Label = "Personal dispatch", GroupId = group.Id };
+        var remoteOwner = Alpha.Key;
+        FavoriteTalkgroupIdentity? Proof(string key, FavoriteTalkgroupIdentity id) =>
+            key == releasedValue.ServerKey && id == labels ? rich : null;
+        db.Apply(remoteOwner, new(101, [], [new(17, "old", releasedValue, false), new(23, "new", enrichedValue, false)], null));
+        db.ReconcileAliases(remoteOwner, Proof);
+        var transfer = db.Prepare(remoteOwner, 5).Single();
+        Check(!transfer.Deleted && transfer.Value.Id == releasedValue.Id && transfer.ExpectedRevision == 17 &&
+            transfer.Value.Label == enrichedValue.Label && transfer.Value.GroupId == group.Id, "Original key lost metadata or CAS revision.");
+        db.ReconcileAliases(remoteOwner, Proof);
+        Check(db.Prepare(remoteOwner, 5).Single() == transfer, "A pending metadata edit must precede retirement.");
+        db.Apply(remoteOwner, new(101, [new(releasedValue.Id, transfer.MutationId, true, new(18, transfer.MutationId, transfer.Value, false))], [], null));
+        db.ReconcileAliases(remoteOwner, Proof);
+        var remove = db.Prepare(remoteOwner, 5).Single();
+        Check(remove.Deleted && remove.Value.Id == enrichedValue.Id && remove.ExpectedRevision == 23, "Existing duplicate lost its revision.");
+        db.Apply(remoteOwner, new(101, [new(enrichedValue.Id, remove.MutationId, true, new(24, remove.MutationId, new(enrichedValue.Id), true))], [], null));
+        db.ReconcileAliases(remoteOwner, Proof);
+        Check(db.Read(remoteOwner).Values.Single() == transfer.Value && db.Prepare(remoteOwner, 5).Length == 0,
+            "Repeated reconciliation changed a tombstone or the survivor.");
+
+        var otherOwner = Beta.Key;
+        var named = releasedValue with { Label = "My old label" };
+        db.Apply(otherOwner, new(202, [], [new(3, "old", named, false), new(6, "new", enrichedValue, false)], null));
+        db.ReconcileAliases(otherOwner, Proof);
+        Check(db.Prepare(otherOwner, 5).Length == 0 && db.Read(otherOwner).Values.Length == 2,
+            "Two independently customized labels must survive.");
+        db.SetCall(otherOwner, enrichedValue, false, id => id, [], id => Proof("d:981", id));
+        var removals = db.Prepare(otherOwner, 5);
+        Check(removals.Length == 2 && removals.All(x => x.Deleted) && removals.Select(x => x.ExpectedRevision).Order().SequenceEqual([3L, 6L]),
+            "Explicit removal left an equivalent Favorite able to reappear.");
         view.Detach();
         return Task.CompletedTask;
     }

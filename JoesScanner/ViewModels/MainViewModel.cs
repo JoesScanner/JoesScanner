@@ -237,7 +237,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             _ = _audioCache.InitializeAsync();
             _connectionStore = connectionStore;
             Favorites = favorites;
-            Favorites.UseIdentityCatalog(_filterService.ResolveFavorite);
+            Favorites.UseIdentityCatalog(_filterService.ResolveFavorite, _filterService.ResolveFavoriteAlias);
             _filterService.CatalogChanged += (_, _) => Favorites.RefreshIdentityMembership();
             _scheduler = new(favorites);
             _privacyNetwork = PrivacyNetworkPolicy.For(settingsService);

@@ -51,18 +51,26 @@ public sealed class FavoritesRepository
     // Keep the original wire ID. Older clients, pending edits and server tombstones all refer to it.
     internal void SetCall(string owner, FavoriteValue requested, bool saved,
         Func<FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity> resolve,
-        IEnumerable<FavoriteTalkgroupIdentity> earlierForms) => InTransaction(tx =>
+        IEnumerable<FavoriteTalkgroupIdentity> earlierForms,
+        Func<FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity?>? resolveAlias = null) => InTransaction(tx =>
     {
         var canonical = resolve(requested.Identity!);
-        var identity = requested.Identity!;
-        // Only the target label changes in this association. Both records must share
-        // the same explicit system ID, recorder, site and receiver.
-        var oldTarget = identity.System.StartsWith("id:", StringComparison.Ordinal) &&
-            identity.Talkgroup.StartsWith("id:", StringComparison.Ordinal)
-            ? earlierForms.FirstOrDefault(form => form.System == identity.System && form.Site == identity.Site &&
-                form.Receiver == identity.Receiver && form.Talkgroup.StartsWith("label:", StringComparison.Ordinal))
-            : null;
         var exact = Get(tx, owner, requested.Id);
+        // An explicit removal can arrive between downloading two equivalent records and
+        // acknowledging their reconciliation. Retire each proven key at its own revision.
+        if (!saved && resolveAlias != null)
+        {
+            var target = resolveAlias(requested.Identity!) ?? requested.Identity!;
+            foreach (var (id, row) in ReadAll(tx, owner))
+            {
+                if (row.Effective is not { Identity: { } identity } value || value.ServerKey != requested.ServerKey)
+                    continue;
+                if (id != requested.Id && (row.Conflict != null || (identity != target && resolveAlias(identity) != target)))
+                    continue;
+                Write(tx, owner, id, SetDraft(row, value, deleted: true));
+            }
+            return;
+        }
         if (exact.Effective != null)
         {
             if (!saved) Write(tx, owner, requested.Id, SetDraft(exact, exact.Effective, deleted: true));
@@ -91,47 +99,59 @@ public sealed class FavoritesRepository
             else if (previous.Length == 0 || exact != new Row())
             {
                 Write(tx, owner, requested.Id, SetDraft(exact, requested, deleted: false));
-                if (exact == new Row() && oldTarget != null)
-                {
-                    using var command = Command(tx, owner, """
-                        INSERT OR IGNORE INTO favorite_first_saves (owner, canonical_id, earlier_id)
-                        VALUES ($owner, $id, $earlier);
-                        """);
-                    command.Parameters.AddWithValue("$id", requested.Id);
-                    command.Parameters.AddWithValue("$earlier", FavoriteValue.TalkgroupId(requested.ServerKey!, oldTarget));
-                    command.ExecuteNonQuery();
-                }
             }
         }
     });
 
-    // A released client can independently create the label-keyed Favorite offline.
-    // Retire only this device's untouched first save after both records reach the server.
-    internal void ReconcileFirstSaves(string owner,
-        Func<string, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity?> resolve) => InTransaction(tx =>
+    // The released client addresses the label record by its original hash. Keep it as
+    // the survivor and use the normal revision-checked outbox for both steps.
+    internal void ReconcileAliases(string owner,
+        Func<string, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity?> resolveAlias) => InTransaction(tx =>
     {
-        using var command = Command(tx, owner,
-            "SELECT canonical_id, earlier_id FROM favorite_first_saves WHERE owner = $owner;");
-        var candidates = new List<(string Canonical, string Earlier)>();
-        using (var reader = command.ExecuteReader())
-            while (reader.Read()) candidates.Add((reader.GetString(0), reader.GetString(1)));
-
-        foreach (var (canonicalId, earlierId) in candidates)
+        var records = ReadAll(tx, owner).ToDictionary(pair => pair.Id, pair => pair.Row);
+        var aliases = new Dictionary<string, List<Row>>(StringComparer.Ordinal);
+        foreach (var earlier in records.Values)
         {
-            var canonical = Get(tx, owner, canonicalId);
-            var earlier = Get(tx, owner, earlierId);
-            if (canonical.Remote is not { Deleted: false, Revision: 1, Value: var value } ||
-                earlier.Remote is not { Deleted: false, Value: var legacy } ||
+            if (earlier.Remote is not { Deleted: false, Value: { Identity: { } identity, ServerKey: { } key } legacy })
+                continue;
+            var resolved = resolveAlias(key, identity);
+            if (resolved == null || resolved == identity)
+                continue;
+            var id = FavoriteValue.TalkgroupId(key, resolved);
+            if (!records.ContainsKey(id))
+                continue;
+            if (!aliases.TryGetValue(id, out var matches))
+                aliases[id] = matches = [];
+            matches.Add(earlier);
+        }
+
+        foreach (var (id, matches) in aliases)
+        {
+            if (matches.Count != 1)
+                continue;
+            var earlier = matches[0];
+            var canonical = records[id];
+            var legacy = earlier.Remote!.Value;
+            if (canonical.Remote is not { Deleted: false, Value: var current } ||
                 canonical.Desired != null || earlier.Desired != null ||
                 canonical.Conflict != null || earlier.Conflict != null ||
-                value.Identity == null || legacy.Identity == null || value.ServerKey == null ||
-                value.ServerKey != legacy.ServerKey || value.Label != legacy.Label || value.GroupId != legacy.GroupId ||
-                resolve(value.ServerKey, legacy.Identity) != value.Identity)
+                (legacy.GroupId != null && current.GroupId != null && legacy.GroupId != current.GroupId))
                 continue;
 
-            // SetDraft uses the exact canonical revision. A concurrent edit becomes a
-            // normal sync conflict. The older record and its revision are never rewritten.
-            Write(tx, owner, canonicalId, SetDraft(canonical, value, deleted: true));
+            var label = legacy.Label;
+            if (label != current.Label)
+            {
+                var originalLabel = legacy.Identity!.Talkgroup;
+                if (FavoriteTalkgroupIdentity.Identity(null, label) == originalLabel)
+                    label = current.Label;
+                else if (FavoriteTalkgroupIdentity.Identity(null, current.Label) != originalLabel)
+                    continue; // Two independently named Favorites still carry different user intent.
+            }
+            var survivor = legacy with { Label = label, GroupId = legacy.GroupId ?? current.GroupId };
+            if (survivor != legacy)
+                Write(tx, owner, legacy.Id, SetDraft(earlier, survivor, deleted: false));
+            else
+                Write(tx, owner, id, SetDraft(canonical, current, deleted: true));
         }
     });
 
@@ -415,10 +435,6 @@ public sealed class FavoritesRepository
             CREATE TABLE IF NOT EXISTS favorite_records (
                 owner TEXT NOT NULL, id TEXT NOT NULL, remote TEXT, outbox TEXT, draft TEXT, conflict TEXT,
                 PRIMARY KEY (owner, id)
-            );
-            CREATE TABLE IF NOT EXISTS favorite_first_saves (
-                owner TEXT NOT NULL, canonical_id TEXT NOT NULL, earlier_id TEXT NOT NULL,
-                PRIMARY KEY (owner, canonical_id)
             );
             CREATE TABLE IF NOT EXISTS favorite_server_links (
                 owner TEXT NOT NULL, server_id TEXT NOT NULL, server_key TEXT NOT NULL,

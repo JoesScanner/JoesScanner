@@ -82,9 +82,13 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
     private Func<Guid, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity> _resolve =
         static (_, identity) => identity;
 
-    internal void UseIdentityCatalog(Func<Guid, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity> resolve)
+    private Func<Guid, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity?> _resolveAlias = static (_, _) => null;
+
+    internal void UseIdentityCatalog(Func<Guid, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity> resolve,
+        Func<Guid, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity?> resolveAlias)
     {
         _resolve = resolve;
+        _resolveAlias = resolveAlias;
         RefreshIdentityMembership();
     }
 
@@ -133,7 +137,8 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
             call.CardMetadata.Talkgroup.Equals("Unknown", StringComparison.OrdinalIgnoreCase)
             ? identity.Talkgroup : call.CardMetadata.Talkgroup;
         _db.SetCall(owner, FavoriteValue.Talkgroup(key, identity, name, groupId), saved,
-            value => _resolve(profile.Id, value), FavoriteTalkgroupIdentity.EarlierForms(call.CardMetadata!));
+            value => _resolve(profile.Id, value), FavoriteTalkgroupIdentity.EarlierForms(call.CardMetadata!),
+            value => _resolveAlias(profile.Id, value));
     });
 
     internal void SetValue(string owner, FavoriteValue value, bool deleted = false) =>
@@ -439,10 +444,10 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
             {
                 var links = _db.ReadLinks(owner.Key);
                 var profiles = _profiles.ToLookup(profile => DirectoryKey(profile) ?? links.GetValueOrDefault(profile.Id));
-                _db.ReconcileFirstSaves(owner.Key, (key, identity) =>
+                _db.ReconcileAliases(owner.Key, (key, identity) =>
                 {
                     var matches = profiles[key].Take(2).ToArray();
-                    return matches.Length == 1 ? _resolve(matches[0].Id, identity) : null;
+                    return matches.Length == 1 ? _resolveAlias(matches[0].Id, identity) : null;
                 });
                 SetNotice(null);
             }))
