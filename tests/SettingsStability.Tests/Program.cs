@@ -19,7 +19,28 @@ static void FilterRowPresentation()
     var page = XDocument.Load(xaml);
     XNamespace maui = "http://schemas.microsoft.com/dotnet/2021/maui";
     XNamespace controls = "clr-namespace:JoesScanner.Views.Controls";
-    var list = page.Descendants(maui + "CollectionView").Single(x => (string?)x.Attribute("ItemsSource") == "{Binding FilterRules}");
+    var list = page.Descendants(controls + "FilterRowsView").Single(x => (string?)x.Attribute("ItemsSource") == "{Binding FilterRules}");
+    Check(list.Ancestors(maui + "ScrollView").Count() == 1 && list.Attribute("HeightRequest") == null,
+        "The Settings page owns vertical scrolling and the filter list has no viewport height limit.");
+    var rule = new FilterRule { Level = FilterLevel.Talkgroup, SystemLabel = "ICAWIN", SystemKey = "label:icawin",
+        Talkgroup = "Ada Fire 10", GroupKey = "id:1409" };
+    Check(rule.DisplayKey == "ICAWIN › Ada Fire 10" && rule.GroupKey == "id:1409",
+        "Display the recorder label alone and retain its independent identity.");
+    rule.Talkgroup = "Dispatch (North)";
+    Check(rule.DisplayKey == "ICAWIN › Dispatch (North)", "Preserve parentheses supplied by the recorder.");
+    const int catalogSize = 10_000;
+    const double viewport = 480;
+    var extent = FilterRowLayout.Extent(catalogSize);
+    Check(extent == 319996 && FilterRowLayout.Extent(1) == 28, "Preserve row height and spacing through the final row.");
+    int covered = 0;
+    for (double top = 0; top < extent; top += viewport)
+    {
+        var (first, end) = FilterRowLayout.VisibleRange(catalogSize, top, viewport);
+        Check(first <= covered && end - first <= 17, "Cover every row with bounded native views.");
+        covered = end;
+    }
+    Check(covered == catalogSize && FilterRowLayout.VisibleRange(catalogSize, extent + viewport, viewport)
+        == (catalogSize, catalogSize), "Reach the last row and scroll past the filter section.");
     foreach (var action in new[] { "Mute", "Disable" })
     {
         var button = list.Descendants(controls + "FilterActionButton").Single(x => (string?)x.Attribute("Text") == $"{{Binding {action}ButtonText}}");

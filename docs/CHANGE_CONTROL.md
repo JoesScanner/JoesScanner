@@ -10,6 +10,8 @@ Every application modification requires a comparison with the approved Master Bl
 6. Exercise the normal entry point and verify observable outcomes. Distinguish automated shared logic, simulated transport, simulator, native physical-device and owner acceptance. Record platform, configuration, input, expectation, actual result and supporting evidence for each test. List untested requirements explicitly.
 7. Compare the resulting code with the approved design. Any disagreement, unresolved conflict or required missing evidence keeps the increment open. Owner approval is required for merge, deployment, submission or publication.
 
+Any new user-facing information, control, indicator or layout change requires explicit owner approval. Compare visible changes with the approved presentation and record the scope of approval before implementation.
+
 ## Required in every execution report
 
 - Does the change affect a program flowchart? Identify the diagram and transition if it does.

@@ -19,6 +19,10 @@ A source commit identifies when a behavior was documented. It cannot on its own 
 
 The November project conversation also contains an attachment with the Blueprint's name. Subsequent project discussions cite the November 21 chart titles, including the processing return loop. Those references establish provenance but do not recover the original drawings. The preserved Blueprint, rebuild playback contract and historical test source have SHA-256 digests `9b2bf578fe1b1b4e96c3adbf5b8b072ed84a80e00dde0064bc6bde6abbdafb06`, `cebdd5ec3f8ef8039ea138228db9be86c897fef458126ac2a24a4b81be99ebcd` and `dcba6eaf3c45c134927127ed6a9b99049fdc85f161a42dec3a2ac097defed7f5`, respectively. [November Blueprint discussion](https://chatgpt.com/g/g-p-69210aa25d3c81919e4cbd41e6c9e6e5-joesscanner/c/6afdf1ea-9d60-83e8-9037-e4824caab1af)
 
+## Talkgroup Filters presentation
+
+The owner-approved Settings layout shows the original talkgroup label, including characters provided by the recorder. Keep the group key available for matching and synchronization without appending it to the label. The page owns vertical scrolling. The expanded section occupies the full catalog extent and recycles visible rows. Retain the existing Mute, Disable, Sync and horizontal text controls.
+
 ## Responsibility boundaries
 
 | Component | Owns | Must keep independent |

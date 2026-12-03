@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="SQLite" Version="3.54.1" />
+    <Compile Include="../../JoesScanner/Helpers/FilterRowLayout.cs" />
     <Compile Include="../../JoesScanner/Helpers/ServerKeyHelper.cs" Link="ServerKeyHelper.cs" />
     <Compile Include="../../JoesScanner/Helpers/SettingsStartupPreparation.cs" Link="SettingsStartupPreparation.cs" />
     <Compile Include="../../JoesScanner/Models/CallCardMetadata.cs" />

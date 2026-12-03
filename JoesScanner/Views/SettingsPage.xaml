@@ -460,12 +460,8 @@
                            HorizontalOptions="Center" HorizontalTextAlignment="Center" VerticalOptions="Center" />
                 </Grid>
 
-                <CollectionView ItemsSource="{Binding FilterRules}" HeightRequest="390" SelectionMode="None"
-                                ItemsUpdatingScrollMode="KeepScrollOffset" EmptyView="No systems or talkgroups.">
-                    <CollectionView.ItemsLayout>
-                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="4" />
-                    </CollectionView.ItemsLayout>
-                    <CollectionView.ItemTemplate>
+                <controls:FilterRowsView ItemsSource="{Binding FilterRules}">
+                    <controls:FilterRowsView.ItemTemplate>
                         <DataTemplate x:DataType="models:FilterRule">
                             <Grid ColumnDefinitions="*,54,62" ColumnSpacing="6">
                                 <Grid IsClippedToBounds="True">
@@ -485,8 +481,8 @@
                                         SemanticProperties.Hint="{Binding DisplayKey}" Clicked="OnDisableFilterClicked" />
                             </Grid>
                         </DataTemplate>
-                    </CollectionView.ItemTemplate>
-                </CollectionView>
+                    </controls:FilterRowsView.ItemTemplate>
+                </controls:FilterRowsView>
 
                 <Grid ColumnDefinitions="*,54,62" ColumnSpacing="6">
                     <Slider Minimum="0" Maximum="400" Value="{Binding FilterTextHorizontalOffset, Mode=TwoWay}"

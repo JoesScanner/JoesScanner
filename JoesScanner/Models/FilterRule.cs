@@ -180,7 +180,7 @@
                 if (SystemKey.Length != 0)
                 {
                     var system = WithId(SystemLabel, SystemKey);
-                    return Level == FilterLevel.System ? system : $"{system} › {WithId(Talkgroup, GroupKey)}";
+                    return Level == FilterLevel.System ? system : $"{system} › {Talkgroup}";
                 }
                 return Level switch
                 {

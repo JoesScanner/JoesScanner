@@ -7,6 +7,7 @@
 
 ## Development Rules
 - Inspect relevant code and dependencies before making changes.
+- Obtain explicit owner approval before adding user-facing information, controls or indicators, or changing a layout. Preserve approved presentation when changing underlying behavior.
 - Make focused changes addressing the requested issue.
 - Preserve existing functionality and compatibility.
 - Avoid unrelated refactoring or architectural changes.
