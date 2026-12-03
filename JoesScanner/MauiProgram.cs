@@ -23,6 +23,10 @@ public static class MauiProgram
                 handlers.AddHandler(typeof(SelectableEditor), typeof(SelectableEditorHandler));
 #if WINDOWS
                 handlers.AddHandler(typeof(Views.Controls.LiveCollectionView), typeof(WinUI.LiveCollectionViewHandler));
+#elif IOS || MACCATALYST
+                // Items2 can reconfigure a measured cell while the live source changes its item count.
+                handlers.AddHandler(typeof(Views.Controls.LiveCollectionView),
+                    typeof(Microsoft.Maui.Controls.Handlers.Items.CollectionViewHandler));
 #endif
 #if IOS
                 handlers.AddHandler(typeof(JoesScanner.Views.Controls.CursorHidingEntry),

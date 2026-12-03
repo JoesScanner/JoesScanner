@@ -137,6 +137,8 @@ public sealed class AuthObservedTriplesSyncService : IAuthObservedTriplesSyncSer
 
                 items.Add(new ObservedTriple
                 {
+                    SystemId = it.SystemId,
+                    TalkgroupId = it.TargetId,
                     ReceiverValue = rxV,
                     ReceiverLabel = string.IsNullOrWhiteSpace(it.ReceiverLabel) ? rxV : it.ReceiverLabel.Trim(),
                     SiteValue = siteV,
@@ -334,6 +336,8 @@ foreach (var it in dto.Items)
     {
         mergedMap[key] = new ObservedTriple
         {
+            SystemId = it.SystemId,
+            TalkgroupId = it.TargetId,
             ReceiverValue = rxV,
             ReceiverLabel = rxL,
             SiteValue = siteV,
@@ -346,21 +350,14 @@ foreach (var it in dto.Items)
         continue;
     }
 
-    // Merge: keep max counts and latest last-seen, and prefer the more descriptive labels.
-    if (seen > existing.SeenCount)
-        existing.SeenCount = seen;
-
+    existing.SeenCount = Math.Max(existing.SeenCount, seen);
     if (last > existing.LastSeenUtc)
+    {
         existing.LastSeenUtc = last;
-
-    if (!string.IsNullOrWhiteSpace(rxL) && rxL.Length > (existing.ReceiverLabel?.Length ?? 0))
         existing.ReceiverLabel = rxL;
-
-    if (!string.IsNullOrWhiteSpace(siteL) && siteL.Length > (existing.SiteLabel?.Length ?? 0))
         existing.SiteLabel = siteL;
-
-    if (!string.IsNullOrWhiteSpace(tgL) && tgL.Length > (existing.TalkgroupLabel?.Length ?? 0))
         existing.TalkgroupLabel = tgL;
+    }
 }
 
 var merged = mergedMap.Values
@@ -495,14 +492,14 @@ SELECT
   COALESCE(NULLIF(target_id, ''), NULLIF(target_label, ''), '') AS talkgroup_value,
   COALESCE(NULLIF(target_label, ''), NULLIF(target_id, ''), '') AS talkgroup_label,
   COUNT(1) AS seen_count,
-  MAX(received_at_utc) AS last_seen_utc
+  MAX(received_at_utc) AS last_seen_utc, system_id, target_id
 FROM calls
 WHERE server_key = $server_key
   AND received_at_utc > $since_utc
   AND COALESCE(NULLIF(voice_receiver, ''), NULLIF(source_label, ''), NULLIF(system_label, ''), '') <> ''
   AND COALESCE(NULLIF(site_id, ''), NULLIF(site_label, ''), '') <> ''
   AND COALESCE(NULLIF(target_id,''), NULLIF(target_label,''), '') <> ''
-GROUP BY receiver_value, site_value, talkgroup_value
+GROUP BY receiver_value, site_value, talkgroup_value, system_id, target_id
 ORDER BY last_seen_utc DESC
 LIMIT 5000;";
         cmd.Parameters.AddWithValue("$server_key", serverKey);
@@ -525,6 +522,13 @@ LIMIT 5000;";
             if (string.IsNullOrWhiteSpace(receiverCanonical) || string.IsNullOrWhiteSpace(siteCanonical) || string.IsNullOrWhiteSpace(talkgroupCanonical))
                 continue;
 
+            var systemId = reader.IsDBNull(7) ? string.Empty : reader.GetString(7).Trim();
+            var targetId = reader.IsDBNull(8) ? string.Empty : reader.GetString(8).Trim();
+            // Recorder lookup IDs use a numeric target followed by "-" and the complete system ID.
+            // Keep unsupported or underspecified source data on the historical label contract.
+            var hasLookupId = targetId.Length > 0 && targetId.All(char.IsAsciiDigit) &&
+                systemId.Length > 0 && !systemId.Any(char.IsControl) && targetId.Length + 1 + systemId.Length <= 128;
+
             var lastSeenUtc = DateParseHelper.TryParseUtc(lastSeenRaw) ?? DateTime.UtcNow;
             if (!maxLastSeen.HasValue || lastSeenUtc > maxLastSeen.Value)
                 maxLastSeen = lastSeenUtc;
@@ -533,9 +537,11 @@ LIMIT 5000;";
             {
                 ReceiverValue = receiverCanonical,
                 ReceiverLabel = receiverCanonical,
-                SiteValue = siteCanonical,
+                SiteValue = hasLookupId ? siteValueRaw : siteCanonical,
                 SiteLabel = siteCanonical,
-                TalkgroupValue = talkgroupCanonical,
+                SystemId = hasLookupId ? systemId : null,
+                TargetId = hasLookupId ? targetId : null,
+                TalkgroupValue = hasLookupId ? targetId + "-" + systemId : talkgroupCanonical,
                 TalkgroupLabel = talkgroupCanonical,
                 SeenCountDelta = seenCount,
                 LastSeenUtc = lastSeenUtc
@@ -562,6 +568,8 @@ LIMIT 5000;";
 
     private sealed class ObservedTriplesItemDto
     {
+        [JsonPropertyName("system_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SystemId { get; set; }
+        [JsonPropertyName("target_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TargetId { get; set; }
         [JsonPropertyName("receiver_value")] public string? ReceiverValue { get; set; }
         [JsonPropertyName("receiver_label")] public string? ReceiverLabel { get; set; }
         [JsonPropertyName("site_value")] public string? SiteValue { get; set; }
@@ -587,6 +595,8 @@ LIMIT 5000;";
 
     private sealed class ObservedTripleReportItem
     {
+        [JsonPropertyName("system_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SystemId { get; set; }
+        [JsonPropertyName("target_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TargetId { get; set; }
         [JsonPropertyName("receiver_value")] public string ReceiverValue { get; set; } = string.Empty;
         [JsonPropertyName("receiver_label")] public string ReceiverLabel { get; set; } = string.Empty;
         [JsonPropertyName("site_value")] public string SiteValue { get; set; } = string.Empty;
