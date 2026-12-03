@@ -4,14 +4,15 @@ This is the canonical ordering contract for Live and History.
 
 ## Automatic Live playback
 
-SQLite admits each recording under its recorder, endpoint, account and recording ID. The first admission assigns a durable arrival sequence. The pending queue is hidden. Readiness, entitlement, the selected audio source, talkgroup filters, grouping, Favorites priority and recovery boundaries determine which pending recording may play next. The waiting indicator counts eligible ready recordings.
+SQLite admits each recording under its recorder, endpoint, account and recording ID. The first admission assigns a durable arrival sequence. The journal tracks pending audio independently of the visible cards. Readiness, entitlement, the selected audio source, talkgroup filters, grouping, Favorites priority and recovery boundaries determine which pending recording may play next. The waiting indicator counts eligible ready recordings.
 
-The first native start presents a recording at the top of the Live timeline for the session. Existing cards retain their relative order. A native end confirms completion in the journal. Completion alone leaves the display in place. A metadata correction updates the existing card. A completed or skipped journal entry retains its disposition across later observations, grouping changes and payload compaction.
+During ordinary automatic listening, the first native start presents a recording at the top of the Live timeline. During explicit manual review or with Audio Off, eligible arrivals appear immediately. Turning Audio Off also presents retained eligible observations from the current recorder sessions. Existing cards retain their relative order. A native end confirms completion in the journal. Completion alone leaves the display in place. A metadata correction updates the existing card. A completed or skipped journal entry retains its disposition across later observations, grouping changes and payload compaction.
 
 ```mermaid
 flowchart TD
     Receive[Recorder observation or revision] --> Journal[Deduplicate and update the durable journal]
     Journal --> Monitor[Update monitoring, notifications and applicable alerts]
+    Journal -->|Audio Off or manual review, eligible admission| Prepend
     Journal --> Ready{Eligible pending audio?}
     Ready -->|Yes| Scheduler[Automatic scheduler]
     Scheduler -->|Automatic playback owns audio| Player[Prepare and authorize one recording]
@@ -30,7 +31,7 @@ Use the recorder's system ID and target ID independently. Without an ID, use a n
 
 | Effective state | Automatic and traversal successors | Explicit Live tap | Live presentation and alerts |
 | --- | --- | --- | --- |
-| Normal | Eligible | Eligible | Present once at native start. Normal alert preferences apply. |
+| Normal | Eligible | Eligible | Present once at admission during manual review or Audio Off, otherwise at native start. Normal alert preferences apply. |
 | Muted | Skip | Eligible | Show admitted cards with a mute indicator. Eligible address and transmission alerts still apply. |
 | Disabled | Skip | Skip | Remove existing cards from every Live projection and suppress new cards and alerts. |
 
@@ -45,6 +46,7 @@ flowchart TD
     evaluate -->|Disabled| exclude[Remove Live cards and skip pending audio]
     evaluate -->|Muted| mute[Present muted card and allow explicit review]
     evaluate -->|Normal| pending[Eligible hidden pending queue]
+    pending -->|Audio Off or manual review| timeline
     pending --> automatic[Automatic owner]
     mute --> manual[Explicit manual owner]
     manual --> native[Native start]
@@ -64,7 +66,7 @@ Prepare and authorize the selected recording before replacing the current reques
 
 With Audio On, review continues to the top, including when monitoring is stopped. With Audio Off or the automatic queue paused, the explicit selection plays one recording and preserves the prior listening state. Manual review preserves the saved Audio and AutoPlay settings and the listening state. At exhaustion, a running, audio-enabled session hands off once to eligible pending playback. An interrupted automatic recording that still has a pending disposition remains subject to the existing recovery policy. A confirmed manual end can complete that particular pending recording. Reviewing a completed card leaves its durable state and the automatic playback floor intact.
 
-For a display of **F, E, D, C, B, A**, tapping **C** plays **C, D, E, F**. If **G** and **H** arrive during C and are next in the automatic order, the full sequence is **C, D, E, F, G, H**. The only new cards are G and H at their respective native starts.
+For a display of **F, E, D, C, B, A**, tapping **C** plays **C, D, E, F**. If **G** and **H** arrive during C and are next in the automatic order, the full sequence is **C, D, E, F, G, H**. G and H appear as they arrive. The captured C-through-F sequence keeps its order, and playing G and H later leaves their cards in place.
 
 ```mermaid
 stateDiagram-v2

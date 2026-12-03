@@ -30,6 +30,7 @@
 - Windows Debug build:
   dotnet build JoesScanner/JoesScanner.csproj -f net11.0-windows10.0.19041.0 -c Debug
 - Run relevant available tests after code changes.
+- For 2.0.2 and future releases that change server-facing functionality, require the WordPress integration gate in tests/WordPressFavorites.Integration/README.md before release acceptance.
 - Investigate build errors introduced by changes.
 - Report outstanding warnings and testing limitations.
 - Never claim runtime behavior was tested when only compilation succeeded.

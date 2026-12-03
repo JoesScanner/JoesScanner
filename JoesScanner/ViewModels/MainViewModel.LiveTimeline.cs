@@ -28,7 +28,7 @@ public partial class MainViewModel
     // objects available for metadata, notifications and signed audio references.
     private readonly List<CallItem> _recentObservations = [];
 
-    // Newest native start first. Replaying an existing card leaves it in place.
+    // Newest presentation first. Replaying an existing card leaves it in place.
     public ObservableCollection<CallItem> Calls { get; } = [];
     internal event Action<CallItem>? LiveCardPresented;
 
@@ -98,6 +98,23 @@ public partial class MainViewModel
     {
         RefreshLiveFilter(card);
         PresentLiveCard(card);
+    }
+
+    private void PresentAdmittedCardWhenAudioIsDeferred(CallItem card, bool admittedWhileAudioOff)
+    {
+        if (card.IsMutedByFilter || admittedWhileAudioOff || !AudioEnabled || ManualBacklogExemption)
+            PresentLiveCard(card);
+    }
+
+    private void PresentPendingLiveCards()
+    {
+        foreach (var card in _recentObservations.AsEnumerable().Reverse().ToArray())
+        {
+            if (card.PresentedInLiveSession != LiveDisplayGeneration &&
+                card.ExcludedFromLiveSession != LiveDisplayGeneration &&
+                ScopeOf(card) != null && _filterService.Evaluate(card).CanPresent)
+                PresentLiveCard(card);
+        }
     }
 
     private void PresentLiveCard(CallItem card)

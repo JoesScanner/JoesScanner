@@ -25,11 +25,11 @@
     <ApplicationId>app.joesscanner.com</ApplicationId>
 
     <!-- Display version is semantic -->
-    <ApplicationDisplayVersion>2.0.1</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>2.0.2</ApplicationDisplayVersion>
     <Version>$(ApplicationDisplayVersion)</Version>
 
     <!-- ApplicationVersion must be an integer and should only ever go up -->
-    <ApplicationVersion>201</ApplicationVersion>
+    <ApplicationVersion>202</ApplicationVersion>
 
     <DefaultLanguage>en-us</DefaultLanguage>
 

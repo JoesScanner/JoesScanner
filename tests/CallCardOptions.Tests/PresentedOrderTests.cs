@@ -44,8 +44,8 @@ internal static class PresentedOrderTests
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 await live.DeliverForTestAsync("G");
                 await live.DeliverForTestAsync("H");
-                LiveHistoryHandoffTests.Check(player.Started.SequenceEqual([selected]) && changes.Count == 0,
-                    "Admissions must preserve both the manual native owner and the displayed cards.");
+                LiveHistoryHandoffTests.Check(player.Started.SequenceEqual([selected]) && changes.SequenceEqual(["G", "H"]),
+                    "New cards appear while the selected recording retains native ownership.");
                 finish.SetResult();
                 await tap.WaitAsync(TimeSpan.FromSeconds(10));
                 await live.ResumedQueue.WaitAsync(TimeSpan.FromSeconds(10));
@@ -55,7 +55,7 @@ internal static class PresentedOrderTests
                 LiveHistoryHandoffTests.Check(floor == live.PlaybackFloorForTest && Equals(durableFloor, readFloor.ExecuteScalar()) &&
                     live.ResumeRequests == 1 && changes.SequenceEqual(["G", "H"]) &&
                     live.Calls.Select(card => card.BackendId).SequenceEqual(new[] { "H", "G" }.Concat(Display)),
-                    "Only the first native starts of G and H may prepend a card. Replay must preserve the automatic floor.");
+                    "Admissions prepend G and H once. Replay preserves the automatic floor.");
                 foreach (var id in expected)
                     LiveHistoryHandoffTests.Check(!await live.IsPendingForTestAsync(id), $"Unexpected pending recording {id}.");
                 Console.WriteLine($"PASS Tap {selected} on F E D C B A: native starts {string.Join(" ", player.Started)}");

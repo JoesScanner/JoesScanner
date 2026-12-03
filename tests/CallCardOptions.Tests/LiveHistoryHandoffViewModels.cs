@@ -241,6 +241,7 @@ namespace JoesScanner.ViewModels
         internal async Task DeliverForTestAsync(string id)
         {
             await AddForTestAsync(id);
+            PresentAdmittedCardWhenAudioIsDeferred(CardForTest(id), !AudioEnabled);
             RequestQueueForLiveArrival("TestLiveArrival");
             await ResumedQueue;
         }

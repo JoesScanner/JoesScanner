@@ -544,6 +544,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
 
                     if (!_audioEnabled)
                     {
+                        PresentPendingLiveCards();
                         _currentPlayingCall = null;
 
                         _lastPlayedCall = Calls.Count > 0 ? Calls[0] : null;
@@ -1276,7 +1277,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 catch { }
 
                 RememberObservation(call);
-                if (decision.IsMuted) PresentLiveCard(call);
+                PresentAdmittedCardWhenAudioIsDeferred(call, skipAutomatic);
                 TotalCallsInserted++;
                 LastQueueEvent = $"Inserted call at {DateTime.Now:T}";
                 UpdateQueueDerivedState();

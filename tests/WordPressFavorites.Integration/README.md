@@ -30,3 +30,12 @@ dotnet run --project tests/ServerAuthentication.Tests/ServerAuthentication.Tests
 ```
 
 Close the test app before ending the held run. The fixture uses its own TLS CA and keeps the machine trust store outside the automated procedure.
+
+## Server-facing release gate
+
+Release 2.0.2 and each subsequent release that changes server-facing functionality require a recorded WordPress integration run. Record the deployed plugin version, candidate package and app commits, recorder version when available, platform and Release configuration. For each case record the expected result, actual result, pass, fail or untested status and the evidence location. A failure or untested required case keeps this gate open.
+
+1. Use read-only production requests to verify plugin diagnostics, the server directory, hosted authorization and recorder lookup responses. Compare the receiver, site, grouped system and talkgroup identities from the recorder with the WordPress lookup cache. Compare both observed-triples routes and an older supported client's contract. Keep credentials and reporter attribution out of evidence.
+2. On isolated WordPress staging, run the suite above with the deployed plugin and each proposed plugin revision. Exercise an existing synthetic account and a second account, directory-backed and independent server keys, two-device Favorites round trips, revisions, deletion, older-client reads, and preserved associations after restart or upgrade. Verify that historical discovery rows and label-only Favorites retain their meaning. Check active entitlement on an authorized fixture when the change affects hosted access.
+3. From each supported Release application exercise the actual Settings Sync and Live views with representative hosted and independent recorders. Include Local Only, disallowed hosted access, duplicate labels, identical target IDs on two recorders, and more than 100 catalog entries. Apply a filter and confirm actual native playback, all Live views, persistence and Favorites membership.
+4. Use synthetic identities for write tests. Exercise any schema migration against an isolated copy and compare the pre- and post-migration rows and associations. Record the results for the released client and the candidate. Release acceptance requires owner review of the completed evidence.
