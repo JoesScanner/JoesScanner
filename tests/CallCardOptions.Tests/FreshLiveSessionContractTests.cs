@@ -203,6 +203,10 @@ internal static class FreshLiveSessionContractTests
         await live.DeliverForTestAsync("paused");
         Handoff.Check(await live.IsPendingForTestAsync("paused") && audio.Completed.Count == 0 &&
             live.MonitoringGenerationForContractTest == generation, "Paused admission must remain pending on the same run.");
+        await live.AddForTestAsync("review", previouslyPlayed: true);
+        await live.PressVisibleCardForTestAsync(live.CardForTest("review")).WaitAsync(Watchdog);
+        Handoff.Check(live.InterruptionIsBlockingForTest && audio.Completed.SequenceEqual(["review"]) &&
+            await live.IsPendingForTestAsync("paused"), "Selecting a card must preserve the paused automatic backlog.");
         await live.PressSystemPlayForTestAsync();
         await live.ResumedQueue.WaitAsync(Watchdog);
         Handoff.Check(audio.Completed.Contains("paused"), "Explicit resume must advance the retained recording.");

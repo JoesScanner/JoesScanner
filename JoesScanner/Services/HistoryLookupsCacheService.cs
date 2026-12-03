@@ -112,18 +112,12 @@ namespace JoesScanner.Services
                     }
 
                     // Best-effort daily report of observed receiver/site/talkgroup associations.
-                    // IMPORTANT:
-                    // Manual talkgroup sync performs a dedicated observed-triples exchange and applies the
-                    // authoritative list to the UI. Avoid double-posting observed rows during that flow.
-                    if (!string.Equals(reason, "manual_filters_sync", StringComparison.OrdinalIgnoreCase))
+                    try
                     {
-                        try
-                        {
-                            await _authObservedTriplesSyncService.TryReportAsync(access, force: forceReload, cancellationToken).ConfigureAwait(false);
-                        }
-                        catch
-                        {
-                        }
+                        await _authObservedTriplesSyncService.TryReportAsync(access, force: forceReload, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
                     }
 
                     AppLog.Add(() => $"History: lookup preload ok. server={serverKey} receivers={data.Receivers?.Count ?? 0} sites={data.Sites?.Count ?? 0} talkgroups={data.Talkgroups?.Count ?? 0}");

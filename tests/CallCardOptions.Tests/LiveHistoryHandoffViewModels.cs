@@ -425,7 +425,7 @@ namespace JoesScanner.ViewModels
                 return PlaybackOutcome.Skipped;
             }
             _currentPlayingCall = item;
-            var completion = new PlaybackCompletion { Pause = _livePause };
+            var completion = new PlaybackCompletion { Pause = CurrentPlayerPause };
             try
             {
                 var outcome = await PlaybackAttempt.RunAsync(async () =>

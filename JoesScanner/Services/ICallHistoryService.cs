@@ -40,6 +40,52 @@ public sealed class HistoryLookupData
     public IReadOnlyList<HistoryLookupItem> Talkgroups { get; init; } = [];
     public IReadOnlyDictionary<string, IReadOnlyList<HistoryLookupItem>> TalkgroupGroups { get; init; }
         = new Dictionary<string, IReadOnlyList<HistoryLookupItem>>(StringComparer.OrdinalIgnoreCase);
+
+    // History submits the complete Select2 value. Live recordings carry its target and system separately.
+    internal ObservedTriple[] GetFilterCatalog()
+    {
+        var entries = new List<ObservedTriple>();
+        var grouped = new HashSet<HistoryLookupItem>();
+        foreach (var (heading, children) in TalkgroupGroups)
+        {
+            var label = heading.Trim();
+            if (label.Length > 1 && label.StartsWith('(') && label.EndsWith(')')) label = label[1..^1].Trim();
+            foreach (var item in children)
+            {
+                Add(item, label);
+                grouped.Add(item);
+            }
+        }
+        foreach (var item in Talkgroups)
+            if (!grouped.Contains(item)) Add(item, "");
+        return entries.ToArray();
+
+        void Add(HistoryLookupItem item, string systemLabel)
+        {
+            var target = item.Value.Trim();
+            if (target.Length == 0) return; // History's synthetic All option
+            string? systemId = null;
+            var suffix = "-" + systemLabel;
+            var matchesHeading = systemLabel.Length > 0 && target.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+            var split = matchesHeading ? target.Length - suffix.Length : target.IndexOf('-');
+            if (split > 0 && split + 1 < target.Length &&
+                (matchesHeading ||
+                 target[..split].All(c => char.IsAsciiDigit(c) || c == '|')))
+            {
+                systemId = target[(split + 1)..];
+                target = target[..split];
+            }
+            var labelOnly = target == item.Label && systemId == null && !target.All(char.IsAsciiDigit);
+            entries.Add(new ObservedTriple
+            {
+                SystemId = systemId,
+                SystemLabel = systemLabel.Length > 0 ? systemLabel : systemId,
+                TalkgroupId = labelOnly ? null : target,
+                TalkgroupLabel = item.Label
+            });
+        }
+    }
+
 }
 
 public sealed class HistorySearchFilters

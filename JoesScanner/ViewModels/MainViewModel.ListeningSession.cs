@@ -32,6 +32,8 @@ public partial class MainViewModel
 
     private PlaybackPause _livePause = new();
 
+    private PlaybackPause CurrentPlayerPause => _playbackRequests.Current?.OneShotPause ?? _livePause;
+
     private bool HasManualLivePlayer => _playbackOwnership.Live != null &&
         _playbackRequests.Current is { IsManual: true } && (_manualLiveTraversal != null || _nativeLiveRequest != null);
 
@@ -49,12 +51,12 @@ public partial class MainViewModel
         return new(owner, play, !play, true, adjacent.Previous != null, adjacent.Next != null);
     }
 
-    private bool ManualOffersPlay => _livePause.IsPaused || CanResumePlayback;
+    private bool ManualOffersPlay => CurrentPlayerPause.IsPaused || CanResumePlayback;
 
     private Task PauseLiveAsync() => MainThread.InvokeOnMainThreadAsync(() =>
     {
         if ((!IsStandaloneLivePlayback && _monitoring.Current?.IsActive != true) || _playbackOwnership.Live == null) return;
-        _livePause.Set(true);
+        CurrentPlayerPause.Set(true);
         _transportLookups.RetireCurrent();
         CancelSourceRecoveryJump();
         _interruption?.DiscardRecovery();
@@ -108,7 +110,7 @@ public partial class MainViewModel
 
             if (HasManualLivePlayer)
             {
-                _livePause.Set(false);
+                CurrentPlayerPause.Set(false);
                 NotifyPlaybackResumeState();
                 if (CanResumePlayback) await ResumeMobilePlaybackAsync();
                 return;

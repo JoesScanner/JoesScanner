@@ -97,6 +97,11 @@ public partial class MainViewModel
     private void PresentStartedCall(CallItem card)
     {
         RefreshLiveFilter(card);
+        PresentLiveCard(card);
+    }
+
+    private void PresentLiveCard(CallItem card)
+    {
         if (card.ExcludedFromLiveSession == LiveDisplayGeneration || card.PresentedInLiveSession == LiveDisplayGeneration)
             return;
         card.PresentedInLiveSession = LiveDisplayGeneration;

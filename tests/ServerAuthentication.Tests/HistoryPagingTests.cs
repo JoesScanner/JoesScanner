@@ -113,6 +113,16 @@ internal static partial class MobileRecoveryTests
             two.Talkgroups.Any(item => item.Label == "Dispatch B") && one.Talkgroups.All(item => item.RecorderId == first.Id) &&
             two.Talkgroups.All(item => item.RecorderId == second.Id), "The cached lookup catalogs were mixed.");
 
+        var catalog = one.GetFilterCatalog();
+        Check(catalog.Length == 2 && catalog.Any(t => t.SystemId == "SYS" && t.TalkgroupId == "101" &&
+            t.TalkgroupLabel == "Dispatch A"), "Live catalog must separate recorder system and target IDs and omit All.");
+        var groups = Enumerable.Range(1, 135).Select(i => new HistoryLookupItem
+            { Value = $"{i}-County-West", Label = $"Channel {i}" }).ToArray();
+        var grouped = new HistoryLookupData { Talkgroups = groups, TalkgroupGroups =
+            new Dictionary<string, IReadOnlyList<HistoryLookupItem>> { ["(County-West)"] = groups } }.GetFilterCatalog();
+        Check(grouped.Length == 135 && grouped[^1].TalkgroupId == "135" && grouped[^1].SystemId == "County-West",
+            "Grouped catalogs must preserve hyphenated system IDs and every target without duplicating flattened entries.");
+
         var dates = ArchiveDates();
         await HistoryThrows<ArgumentException>(() => history.SearchAsync(first, new(), dates));
         await HistoryThrows<ArgumentException>(() => history.SearchAsync(first, new() { Site = one.Sites.First() }, dates));

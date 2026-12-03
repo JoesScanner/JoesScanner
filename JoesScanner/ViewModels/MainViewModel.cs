@@ -21,9 +21,6 @@ namespace JoesScanner.ViewModels
         // to visually snap back to the newest call even if the user had scrolled into history.
         public event Action? RequestJumpToLiveScroll;
 
-        private const string AppleIosTestAccountEmail = "iostest@joesscanner.com";
-        private const string AppleIosTestAccountEmailLegacy = "iostest@jeosscanner.com";
-
         private readonly ICallStreamService _callStreamService;
         private readonly ISettingsService _settingsService;
         private readonly IAudioPlaybackService _audioPlaybackService;
@@ -342,7 +339,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
 
             // System media controls (Bluetooth, lock screen, notification actions).
             _playbackOwnership.LiveTransport = LiveTransport;
-            _playbackOwnership.LivePaused = () => (IsRunning || IsStandaloneLivePlayback) && _livePause.IsPaused;
+            _playbackOwnership.LivePaused = () => (IsRunning || IsStandaloneLivePlayback) && CurrentPlayerPause.IsPaused;
             _playbackOwnership.LiveOffersPause = () => HasManualLivePlayer ? !ManualOffersPlay :
                 IsRunning && AudioEnabled && !_livePause.IsPaused && !IsMobilePlaybackPaused;
             _systemMediaService.SetHandlers(
@@ -1153,8 +1150,6 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                     IosAudioEnvironment.RequestPlay();
 #endif
                 RefreshNativeInterruptionState();
-                if (IsAppleIosTestAccount())
-                    AudioEnabled = true;
                 ReconcileScannerConnections();
                 UpdateQueueDerivedState();
 
@@ -1190,14 +1185,6 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             {
                 AppLog.DebugWriteLine(() => $"Could not initialize monitoring media controls ({ex.GetType().Name}).");
             }
-        }
-
-        private bool IsAppleIosTestAccount()
-        {
-            var username = _settingsService.BasicAuthUsername ?? string.Empty;
-            username = username.Trim();
-            return string.Equals(username, AppleIosTestAccountEmail, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(username, AppleIosTestAccountEmailLegacy, StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task ReceiveRecorderCallAsync(DurableLiveQueue.Run durable, CallItem call, CancellationToken token)
@@ -1268,9 +1255,10 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                     return;
                 }
 
-                call.IsMutedByFilter = _filterService.Evaluate(call).IsMuted;
+                var decision = _filterService.Evaluate(call);
+                call.IsMutedByFilter = decision.IsMuted;
 
-                if (!_filterService.Evaluate(call).CanPresent)
+                if (!decision.CanPresent)
                 {
                     call.ExcludedFromLiveSession = LiveDisplayGeneration;
                     RememberObservation(call);
@@ -1288,6 +1276,7 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 catch { }
 
                 RememberObservation(call);
+                if (decision.IsMuted) PresentLiveCard(call);
                 TotalCallsInserted++;
                 LastQueueEvent = $"Inserted call at {DateTime.Now:T}";
                 UpdateQueueDerivedState();
@@ -1650,7 +1639,7 @@ private static string SpeedStepToLabel(double step)
             var owner = preparedAudio?.Owner ?? CapturePlaybackOwner(item);
             using var lifetime = owner == null ? null : CancellationTokenSource.CreateLinkedTokenSource(owner.Token, request.Token);
             var token = lifetime?.Token ?? request.Token;
-            var completion = new PlaybackCompletion { Pause = _livePause };
+            var completion = new PlaybackCompletion { Pause = CurrentPlayerPause };
             completion.Bind(owner);
             var reachedNative = false;
             using var clip = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -1874,6 +1863,7 @@ private static string SpeedStepToLabel(double step)
             if (ScopeOf(existing) is { } scope)
                 _filterService.EnsureRulesForCall(existing, new RecordingMetadataScope(scope.ServerId, scope.Server, scope.Protected, scope.Account).StorageKey);
             RefreshLiveFilter(existing);
+            if (existing.IsMutedByFilter) PresentLiveCard(existing);
             if (existing.ExcludedFromLiveSession == LiveDisplayGeneration) return;
             if (!alreadyPlayable && !string.IsNullOrWhiteSpace(existing.AudioUrl))
             {

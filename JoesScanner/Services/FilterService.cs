@@ -193,7 +193,7 @@ internal sealed class FilterService
         if (m == null) return null;
         var system = Component(m.SystemId, m.System);
         var group = Component(m.TalkgroupId, m.Talkgroup);
-        if (system.Length == 0 || group.Length == 0) return null;
+        if (group.Length == 0) return null;
         return new(system, group, m.System ?? m.SystemId ?? "", m.Talkgroup ?? m.TalkgroupId ?? "", receiver ?? "", site ?? "");
     }
     public void EnsureRulesForCall(CallItem call, string? expectedDiscoveryKey = null)
@@ -244,7 +244,9 @@ internal sealed class FilterService
         if (c.Legacy.Length > 0)
         {
             static string Norm(string? value) => (value ?? "").Trim().ToUpperInvariant();
-            var paths = c.Entries.ToLookup(r => (Norm(r.Receiver), Norm(r.Site), Norm(r.GroupLabel)));
+            // Only a recording with system and capture evidence can establish a legacy path.
+            var paths = c.Entries.Where(row => row.System.Length > 0 && (row.Receiver.Length > 0 || row.Site.Length > 0))
+                .ToLookup(r => (Norm(r.Receiver), Norm(r.Site), Norm(r.GroupLabel)));
             var rules = c.Legacy.ToLookup(r => (r.Level, Norm(r.Receiver), Norm(r.Site), Norm(r.Talkgroup)));
             var votes = new Dictionary<Key, List<FilterRuleStateRecord?>>();
             var systems = new Dictionary<FilterRuleStateRecord, HashSet<string>>();
@@ -306,7 +308,7 @@ internal sealed class FilterService
     {
         if (m == null) return default;
         var key = new Key(Component(m.SystemId,m.System), Component(m.TalkgroupId,m.Talkgroup));
-        if (key.System.Length == 0) return default;
+        if (key.System.Length == 0 && key.Group.Length == 0) return default;
         lock (_gate) return ForRecorder(recorder, endpoint) is { } scope ? Decide(Get(scope),key).Decision : default;
     }
     internal TrafficFilterDecision Evaluate(CallItem card) => Evaluate(card.ServerId, card.CardMetadata, card.RecordingServer);
@@ -345,16 +347,17 @@ internal sealed class FilterService
             {
                 var row = group.Last();
                 var d = Decide(c,group.Key);
-                rows.Add(new(_selected.Archive,group.Key.System,group.Key.Group,row.SystemLabel,row.GroupLabel,d.Decision,d.Source));
+                var systemLabel = row.SystemLabel.Length == 0 ? "Unspecified system" : row.SystemLabel;
+                rows.Add(new(_selected.Archive, group.Key.System, group.Key.Group, systemLabel, row.GroupLabel, d.Decision, d.Source));
             }
-            foreach (var row in rows.DistinctBy(r => r.SystemKey).ToArray())
+            foreach (var row in rows.Where(r => r.SystemKey.Length > 0).DistinctBy(r => r.SystemKey).ToArray())
             {
                 var d = Decide(c,new(row.SystemKey,""));
                 rows.Add(new(row.Scope,row.SystemKey,"",row.System,"",d.Decision,d.Source));
             }
         }
         var systems = rows.Where(r => r.GroupKey.Length == 0).ToDictionary(r => r.SystemKey, r => r.System);
-        return rows.OrderBy(r => systems[r.SystemKey],StringComparer.OrdinalIgnoreCase).ThenBy(r => r.SystemKey,StringComparer.Ordinal)
+        return rows.OrderBy(r => systems.GetValueOrDefault(r.SystemKey, r.System),StringComparer.OrdinalIgnoreCase).ThenBy(r => r.SystemKey,StringComparer.Ordinal)
             .ThenBy(r => r.Talkgroup,StringComparer.OrdinalIgnoreCase).ThenBy(r => r.GroupKey,StringComparer.Ordinal).ToArray();
     }
     internal int UnmappedLegacyRules { get { lock (_gate) { var c = Get(_selected); Migrate(c); return c.Unmapped; } } }
@@ -371,7 +374,7 @@ internal sealed class FilterService
             if (resetOthers) c.Rules.Clear();
             foreach (var r in records)
             {
-                if (r.Version == 3 && r.SystemKey.Length > 0) c.Rules[new(r.SystemKey,r.GroupKey)] = State(r);
+                if (r.Version == 3 && (r.SystemKey.Length > 0 || r.GroupKey.Length > 0)) c.Rules[new(r.SystemKey,r.GroupKey)] = State(r);
                 else if (r.Version == 0)
                 {
                     if (!resetOthers) legacy.RemoveAll(old => old.Level == r.Level &&
@@ -394,7 +397,7 @@ internal sealed class FilterService
     {
         lock (_gate)
         {
-            if (row.CatalogScope != _selected.Archive || row.SystemKey.Length == 0) return;
+            if (row.CatalogScope != _selected.Archive || (row.SystemKey.Length == 0 && row.GroupKey.Length == 0)) return;
             var c = Get(_selected);
             var key = new Key(row.SystemKey,row.GroupKey);
             c.Rules[key] = Decide(c,key).Decision.State == requested ? TrafficFilterState.Normal : requested;

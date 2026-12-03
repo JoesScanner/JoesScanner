@@ -31,19 +31,19 @@ Use the recorder's system ID and target ID independently. Without an ID, use a n
 | Effective state | Automatic and traversal successors | Explicit Live tap | Live presentation and alerts |
 | --- | --- | --- | --- |
 | Normal | Eligible | Eligible | Present once at native start. Normal alert preferences apply. |
-| Muted | Skip | Eligible | Retain played cards with a mute indicator. Eligible address and transmission alerts still apply. |
+| Muted | Skip | Eligible | Show admitted cards with a mute indicator. Eligible address and transmission alerts still apply. |
 | Disabled | Skip | Skip | Remove existing cards from every Live projection and suppress new cards and alerts. |
 
 A talkgroup's explicit state overrides its system. Toggling off an effective restriction writes Normal for that row, including when the restriction was inherited. The catalog identifies explicit, inherited, migrated and default states. Disabling a row removes matching cards in place and retires pending audio. Re-enabling applies to future eligible recordings. Late metadata updates must not republish an excluded card. A captured manual sequence skips an excluded entry and proceeds from its cursor. The other cards keep their relative positions.
 
-A muted arrival has no new Live card until explicit playback starts from an eligible existing entry point such as an address alert. History remains an independent archive and can be searched and played subject to its own filters, access and entitlement. This supersedes the earlier description that both Disable and Mute retained cards for explicit Live review.
+A muted arrival appears immediately for explicit review. On an edit, retained pending observations that become muted appear in arrival order. Sync reads the selected recorder’s receiver, site and talkgroup lookups. The editor combines system and target identities from that catalog with locally observed calls. Filter preferences are saved on this device. History remains an independent archive and can be searched and played subject to its own filters, access and entitlement. This supersedes the earlier description that both Disable and Mute retained cards for explicit Live review.
 
 ```mermaid
 flowchart TD
     observation[Recording metadata] --> identity[Recorder + System + Talkgroup]
     identity --> evaluate{Effective filter}
     evaluate -->|Disabled| exclude[Remove Live cards and skip pending audio]
-    evaluate -->|Muted| mute[Retain played card and allow explicit review]
+    evaluate -->|Muted| mute[Present muted card and allow explicit review]
     evaluate -->|Normal| pending[Eligible hidden pending queue]
     pending --> automatic[Automatic owner]
     mute --> manual[Explicit manual owner]
@@ -62,7 +62,7 @@ The view supplies the actual ordered card collection for Combined, the selected 
 
 Prepare and authorize the selected recording before replacing the current request. A newer selection retires an older preparation. A failed replacement preparation leaves the current playback owner in control. Once accepted, a **single manual request** owns the player and the gaps between its entries. Each confirmed clip, unavailable recording or ineligible entry advances the cursor one position. Recheck recorder and account ownership, entitlement and filters at playback. An explicit tap may play a muted card. A removed Favorite can be skipped and a newly added Favorite can join a future capture.
 
-With Audio On, review continues to the top, including when monitoring is stopped. With Audio Off, the explicit selection plays a single recording. Manual review preserves the saved Audio and AutoPlay settings and the listening state. At exhaustion, a running, audio-enabled session hands off once to eligible pending playback. An interrupted automatic recording that still has a pending disposition remains subject to the existing recovery policy. A confirmed manual end can complete that particular pending recording. Reviewing a completed card leaves its durable state and the automatic playback floor intact.
+With Audio On, review continues to the top, including when monitoring is stopped. With Audio Off or the automatic queue paused, the explicit selection plays one recording and preserves the prior listening state. Manual review preserves the saved Audio and AutoPlay settings and the listening state. At exhaustion, a running, audio-enabled session hands off once to eligible pending playback. An interrupted automatic recording that still has a pending disposition remains subject to the existing recovery policy. A confirmed manual end can complete that particular pending recording. Reviewing a completed card leaves its durable state and the automatic playback floor intact.
 
 For a display of **F, E, D, C, B, A**, tapping **C** plays **C, D, E, F**. If **G** and **H** arrive during C and are next in the automatic order, the full sequence is **C, D, E, F, G, H**. The only new cards are G and H at their respective native starts.
 
@@ -94,7 +94,7 @@ stateDiagram-v2
 - Visual Live-follow starts at the actual top of each list. Scrolling the first card partly out of view is enough to leave the edge. While reading, the display preserves a retained card and its viewport offset where native layout permits. Transcript growth or correction keeps the same recording card, and transcript-only updates leave playback alone.
 - Combined, Favorites and each recorder panel retain their own reading position and **New Calls** count. Count newly presented cards while reading if the card is still in that projection. Metadata updates and Favorite edits can change the displayed content independently of that count.
 - **New Calls** scrolls just its own list to the newest card and clears its count, as does deliberately scrolling back to the edge. Monitoring, audio playback and the durable queue continue at their current positions.
-- **Waiting** and the backlog warning reflect eligible automatic audio. **Jump to Live** still applies the audio and queue boundary described above. Stop retires deferred scroll work while retaining displayed cards, and a fresh listening session resets the reading positions and counts.
+- **Waiting** counts eligible ready automatic audio and excludes the active recording. **Jump to Live** still applies the audio and queue boundary described above. Stop retires deferred scroll work while retaining displayed cards, and a fresh listening session resets the reading positions and counts.
 - Replay preserves each existing card's slot in Combined, recorder and Favorites views. A reader who has scrolled away keeps their anchor as new cards are presented.
 - A meaningful Live transcript revised after its initial text receives a 650 ms blue tint in the transcript area. Reduced motion uses a steady tint for the same interval. An equivalent or stale observation gives no feedback. Recycling a card, switching views or leaving Live retires pending feedback.
 
@@ -148,4 +148,4 @@ Live controls are Previous, Play/Pause, Stop, Next, Jump to Live and Audio Optio
 
 ## Backlog and display limits
 
-The defaults warn at 80 eligible ready waiting calls and arm automatic Jump at 100. A manual traversal keeps the warning visible and suppresses automatic Jump while active. Explicit Jump and Stop can still retire the traversal. The shared 500-card display limit leaves durable playback records available.
+The defaults log a warning at 80 eligible ready waiting calls and arm automatic Jump at 100. A manual traversal suppresses automatic Jump while active. Explicit Jump and Stop can still retire the traversal. The shared 500-card display limit leaves durable playback records available.

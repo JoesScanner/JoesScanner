@@ -56,6 +56,11 @@ internal static class SystemFilterTests
         var renamed = enriched with { CardMetadata = enriched.CardMetadata with { System = "Corrected", Talkgroup = "Corrected" } };
         service.EnsureRulesForCall(renamed);
         Expect(renamed,TrafficFilterState.Muted);
+        var missingSystem = Card(a, null, "7", "rx-b", "west", system: "");
+        service.EnsureRulesForCall(missingSystem);
+        service.ToggleMute(Row("", "id:7"));
+        Expect(missingSystem, TrafficFilterState.Muted);
+        Expect(same, TrafficFilterState.Normal);
         var snapshot = service.GetActiveStateRecords();
         var restarted = new FilterService();
         Configure(restarted,second);

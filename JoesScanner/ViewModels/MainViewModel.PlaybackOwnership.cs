@@ -322,6 +322,7 @@ namespace JoesScanner.ViewModels
                 return;
 
             var run = _monitoring.Current;
+            var continuous = AudioEnabled && !_livePause.IsPaused;
             var favoriteFilter = _visibleFavoriteFilter;
             if (favoriteFilter != null && !favoriteFilter(item))
                 return;
@@ -350,9 +351,9 @@ namespace JoesScanner.ViewModels
                 using var request = BeginManualPlayback(live);
                 if (!request.CanContinue)
                     return;
-                _livePause.Set(false);
+                continuous &= AudioEnabled && !_livePause.IsPaused;
+                if (!continuous) request.OneShotPause = new();
                 NotifyPlaybackResumeState();
-                var continuous = AudioEnabled;
                 _manualLiveTraversal = traversal;
                 if (continuous && _monitoring.CanRecover(run))
                     _userRunShouldDriveQueue = true;
@@ -379,7 +380,7 @@ namespace JoesScanner.ViewModels
 
                     // If the final native end coincides with a pause or interruption,
                     // retain the handoff until the pending queue can actually run.
-                    if (request.CanContinue && AudioEnabled && _monitoring.CanRecover(run))
+                    if (continuous && request.CanContinue && AudioEnabled && _monitoring.CanRecover(run))
                         await WaitForManualPlaybackAsync(request.Token);
                 }
                 catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
@@ -387,8 +388,7 @@ namespace JoesScanner.ViewModels
                 {
                     if (request.IsCurrent)
                     {
-                        var resume = request.CanContinue && AudioEnabled && _monitoring.CanRecover(run) &&
-                            (continuous || _userRunShouldDriveQueue || _settingsService.AutoPlay);
+                        var resume = continuous && request.CanContinue && AudioEnabled && _monitoring.CanRecover(run);
                         _manualPlaybackTarget = null;
                         _manualLiveTraversal = null;
                         request.Dispose();
@@ -434,12 +434,12 @@ namespace JoesScanner.ViewModels
         {
             do
             {
-                await _livePause.WaitAsync(token);
+                await CurrentPlayerPause.WaitAsync(token);
                 if (_interruption is { } episode)
                     await episode.WaitForUnblockedAsync(token);
                 token.ThrowIfCancellationRequested();
             }
-            while (_livePause.IsPaused || _interruption?.IsInterrupted == true);
+            while (CurrentPlayerPause.IsPaused || _interruption?.IsInterrupted == true);
         }
 
         private async Task JumpToLiveAsync()

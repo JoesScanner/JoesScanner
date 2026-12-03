@@ -57,6 +57,7 @@ internal sealed class LivePlaybackRequests
 
         public CancellationToken Token { get; }
         public bool IsManual { get; }
+        internal PlaybackPause? OneShotPause { get; set; }
         public bool IsCurrent => ReferenceEquals(_owner._current, this);
         public bool CanContinue => IsCurrent && !Token.IsCancellationRequested;
 

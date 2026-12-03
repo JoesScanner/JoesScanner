@@ -16,8 +16,6 @@ public partial class MainViewModel
 
     internal LivePlaybackPreferences LivePlaybackOptions => _livePlaybackPreferences;
     public int CallsWaiting => _readyWaiting;
-    public bool HasBacklogWarning => _backlog.WarningActive;
-    public string BacklogWarningText => $"Playback backlog · {_readyWaiting} ready";
 
     internal void ApplyLivePlaybackOptions(LivePlaybackPreferences options)
     {
@@ -108,8 +106,6 @@ public partial class MainViewModel
         if (_backlog.Observe(count, _livePlaybackPreferences, ManualBacklogExemption))
             AppLog.Add(() => $"Live playback backlog reached {count} ready recordings.");
         OnPropertyChanged(nameof(CallsWaiting));
-        OnPropertyChanged(nameof(HasBacklogWarning));
-        OnPropertyChanged(nameof(BacklogWarningText));
     }
 
     private void ResetScheduler()
@@ -159,7 +155,11 @@ public partial class MainViewModel
     private async Task ApplyAutomaticAudioFiltersAsync()
     {
         if (_filterClip is { } playingClip) RefreshLiveFilter(playingClip);
-        foreach (var card in KnownLiveCards().ToArray()) RefreshLiveFilter(card);
+        foreach (var card in KnownLiveCards().Reverse().ToArray())
+        {
+            RefreshLiveFilter(card);
+            if (card.IsMutedByFilter) PresentLiveCard(card);
+        }
         RetirePlaybackLag();
         _automaticPreloads.Retire();
         UpdateQueueDerivedState();

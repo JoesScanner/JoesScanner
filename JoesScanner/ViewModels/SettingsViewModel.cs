@@ -24,6 +24,7 @@ namespace JoesScanner.ViewModels
         private readonly ISettingsService _settings;
         private readonly MainViewModel _mainViewModel;
         private readonly IHistoryLookupsCacheService _historyLookupsCacheService;
+        private readonly ICallHistoryService _callHistoryService;
         private readonly IAuthObservedTriplesSyncService _authObservedTriplesSyncService;
         private readonly SubscriptionService _subscriptionService;
         private readonly CallCardOptionsService _callCardOptionsService;
@@ -565,15 +566,16 @@ SyncSettingsProfileNameDropdownFromDraft();
             }
         }
 
-        // Manual sync is user-initiated and should always be allowed.
-        // Telemetry settings only affect whether we can report/seed via the Auth API.
-        public bool CanSyncTalkgroupFilters => !LocalOnlyMode && !IsSyncingTalkgroupFilters;
+        public bool CanSyncTalkgroupFilters => !IsSyncingTalkgroupFilters &&
+            Uri.TryCreate(_settings.ServerUrl, UriKind.Absolute, out var recorder) &&
+            PrivacyNetworkPolicy.For(_settings).Allows(recorder);
 
         public SettingsViewModel(
             ISettingsService settingsService,
             MainViewModel mainViewModel,
             IFilterProfileStore filterProfileStore,
             IHistoryLookupsCacheService historyLookupsCacheService,
+            ICallHistoryService callHistoryService,
             IAuthObservedTriplesSyncService authObservedTriplesSyncService,
             SubscriptionService subscriptionService,
             CallCardOptionsService callCardOptionsService,
@@ -585,6 +587,7 @@ SyncSettingsProfileNameDropdownFromDraft();
             _filterProfileStore = filterProfileStore ?? throw new ArgumentNullException(nameof(filterProfileStore));
 
 
+            _callHistoryService = callHistoryService ?? throw new ArgumentNullException(nameof(callHistoryService));
             _historyLookupsCacheService = historyLookupsCacheService ?? throw new ArgumentNullException(nameof(historyLookupsCacheService));
             _authObservedTriplesSyncService = authObservedTriplesSyncService ?? throw new ArgumentNullException(nameof(authObservedTriplesSyncService));
             _subscriptionService = subscriptionService;
@@ -638,7 +641,7 @@ SyncSettingsProfileNameDropdownFromDraft();
 
         private async Task SyncTalkgroupFiltersWithServerAsync()
         {
-            if (IsSyncingTalkgroupFilters)
+            if (!CanSyncTalkgroupFilters)
                 return;
 
             try
@@ -670,16 +673,13 @@ SyncSettingsProfileNameDropdownFromDraft();
                 {
                 }
 
-                // Force a lookup refresh from the stream server. Lookup catalogs are now independent from
-                // talkgroup discovery, but we still refresh them here for the rest of the history/settings UI.
-                await _historyLookupsCacheService.PreloadAsync(forceReload: true, reason: "manual_filters_sync", token);
-
-                var cached = await _historyLookupsCacheService.GetCachedAsync(token);
-                var r = cached?.Receivers?.Count ?? 0;
-                var s = cached?.Sites?.Count ?? 0;
-                var t = cached?.Talkgroups?.Count ?? 0;
-
-                AppLog.Add(() => $"Settings: refreshed lookups and seeded {localSeeded} local filter observations.");
+                var lookups = await _callHistoryService.GetRecorderLookupsAsync(selected, refresh: true, token);
+                if (lookups.Access?.MetadataKey == access.MetadataKey)
+                {
+                    var catalog = lookups.GetFilterCatalog();
+                    _filterService.SeedFromObservedTriples(catalog, serverUrl, access.MetadataKey, access.TryPublish);
+                    AppLog.Add(() => $"Settings: synced {catalog.Length} recorder talkgroups and {localSeeded} local observations.");
+                }
             }
             catch (Exception ex)
             {
@@ -890,6 +890,10 @@ SyncSettingsProfileNameDropdownFromDraft();
             try
             {
                 using var lifetime = access.Link(CancellationToken.None);
+
+                var cached = await _historyLookupsCacheService.GetCachedAsync(lifetime.Token);
+                if (cached?.Access?.MetadataKey == access.MetadataKey)
+                    _filterService.SeedFromObservedTriples(cached.GetFilterCatalog(), serverUrl, access.MetadataKey, access.TryPublish);
 
                 var observed = await _authObservedTriplesSyncService.GetLocalObservedAsync(access, DateTime.MinValue, lifetime.Token);
                 if (observed.Count > 0)
