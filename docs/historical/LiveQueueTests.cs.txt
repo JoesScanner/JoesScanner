@@ -1,0 +1,832 @@
+using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Threading.Channels;
+using JoesScanner.Models;
+using JoesScanner.Services;
+
+internal static class LiveQueueTests
+{
+    internal static void Run()
+    {
+        using var loop = new Dispatcher();
+        loop.Run(async () =>
+        {
+            await AutomaticHighlights();
+            await ReplacementHighlights();
+            await PreemptAfterPreparation();
+            await SupersededDuringRelease();
+            await SupersededBeforeNativeStart();
+            await ReplaceDuringAutomaticPreparation();
+            await StopDuringReplacementPreparation();
+            await SeekForward();
+            await SeekBackward();
+            await IdleOrStopped(true);
+            await IdleOrStopped(false);
+            await RestartActive();
+            await FailedPreparation(false);
+            await FailedPreparation(true);
+            await RapidSelections();
+            await SilentProcessing();
+            await RecoveredAudio();
+            await StopPlay();
+            await Navigate();
+            await Jump(false);
+            await Jump(true);
+            await ExplicitSeekCancelsJump();
+            await JumpRetiresRecovery();
+            await Display();
+            await History(true);
+            await History(false);
+            await FailedPlayback();
+            await BacklogPerformance();
+        });
+    }
+
+    private static async Task PreemptAfterPreparation()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var a = fake.Add("A");
+        var b = fake.Add("B");
+        fake.Add("C");
+        await fake.Expect("A");
+
+        var naturalEnd = fake.NaturalEnd;
+        var preparation = new TaskCompletionSource<Audio.Clip?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.PrepareOverride = (call, manual, _) => manual && call == b
+            ? preparation.Task : Task.FromResult<Audio.Clip?>(new(call));
+        fake.ReleaseGate = release.Task;
+        var selection = fake.Queue.SelectAsync(b);
+        Check(fake.Prepared.SequenceEqual(["A", "B"]) && !naturalEnd.IsCompleted && !fake.PlayToken.IsCancellationRequested,
+            "The replacement must begin preparing while A remains active and uncanceled.");
+        fake.ExpectHighlight("A");
+
+        preparation.SetResult(new(b));
+        await selection;
+        Check(fake.PlayToken.IsCancellationRequested && !naturalEnd.IsCompleted && fake.Starts.SequenceEqual(["A"]),
+            "Ready B must cancel A and wait only for its native release, without a completion event.");
+        fake.ExpectHighlight(null);
+
+        fake.ReleaseGate = null;
+        release.SetResult();
+        await fake.Expect("B");
+        Check(!naturalEnd.IsCompleted && !fake.Queue.WasCompleted(a) && fake.Queue.LastOutcome(a) == LivePlaybackOutcome.Canceled,
+            "B must own the player before A ends naturally, and A must be recorded as canceled.");
+        fake.Finish();
+        await fake.Expect("C");
+        await fake.Queue.StopAsync();
+        Pass("A remains open through replacement preparation and B starts after cancellation and native release, then FIFO resumes");
+    }
+
+    private static async Task SupersededDuringRelease()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        fake.Add("A");
+        var b = fake.Add("B");
+        var c = fake.Add("C");
+        var d = fake.Add("D");
+        await fake.Expect("A");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.ReleaseGate = release.Task;
+        await fake.Queue.SelectAsync(d);
+
+        fake.PrepareOverride = (call, manual, _) => Task.FromResult<Audio.Clip?>(manual && call == c ? null : new(call));
+        await fake.Queue.SelectAsync(c);
+        fake.ReleaseGate = null;
+        release.SetResult();
+        await fake.Expect("B");
+        Check(!fake.Starts.Contains("D") && fake.Queue.LastOutcome(b) == null, "The discarded seek must leave the previous FIFO intact.");
+        await fake.Queue.StopAsync();
+        Pass("A newer unavailable tap during native release discards the superseded seek and preserves the prior FIFO");
+    }
+
+    private static async Task SupersededBeforeNativeStart()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        fake.Add("A");
+        var b = fake.Add("B");
+        var c = fake.Add("C");
+        await fake.Expect("A");
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.StartGate = start.Task;
+        await fake.Queue.SelectAsync(b);
+        await fake.When(() => fake.Attempts.SequenceEqual(["A", "B"]));
+        fake.ExpectHighlight(null);
+
+        fake.StartGate = null;
+        await fake.Queue.SelectAsync(c);
+        await fake.Expect("C");
+        start.SetResult();
+        Check(fake.Starts.SequenceEqual(["A", "C"]) && !fake.Queue.WasCompleted(b),
+            "A replacement superseded during native preparation must never start audio.");
+        await fake.Queue.StopAsync();
+        Pass("A newer tap cancels a superseded manual attempt that has reached native preparation");
+    }
+
+    private static async Task ReplaceDuringAutomaticPreparation()
+    {
+        var fake = new Audio();
+        var preparation = new TaskCompletionSource<Audio.Clip?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.PrepareOverride = (call, manual, _) => !manual && call.BackendId == "A"
+            ? preparation.Task : Task.FromResult<Audio.Clip?>(new(call));
+        fake.Queue.Start();
+        var a = fake.Add("A");
+        var b = fake.Add("B");
+        await fake.When(() => fake.Prepared.SequenceEqual(["A"]));
+        await fake.Queue.SelectAsync(b);
+        await fake.Expect("B");
+        Check(!preparation.Task.IsCompleted && fake.Attempts.SequenceEqual(["B"]),
+            "An unfinished automatic download must not hold the native player.");
+        preparation.SetResult(new(a));
+        await fake.Queue.StopAsync();
+        Pass("A manual tap can take over during automatic preparation without waiting for its download");
+    }
+
+    private static async Task StopDuringReplacementPreparation()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        fake.Add("A");
+        var b = fake.Add("B");
+        await fake.Expect("A");
+        var preparation = new TaskCompletionSource<Audio.Clip?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.PrepareOverride = (_, _, _) => preparation.Task;
+        var selecting = fake.Queue.SelectAsync(b);
+        await fake.Queue.StopAsync();
+        fake.ExpectHighlight(null);
+        preparation.SetResult(new(b));
+        await selecting;
+        Check(!fake.Queue.Running && fake.Attempts.SequenceEqual(["A"]), "Stop must invalidate even a late successful preparation.");
+        Pass("Stop during replacement preparation clears the highlight and discards late results");
+    }
+
+    private static async Task AutomaticHighlights()
+    {
+        var fake = new Audio(startFromWorker: true);
+        fake.Queue.Start();
+        var dispatcher = SynchronizationContext.Current;
+        CallItem first;
+        try
+        {
+            // Like a platform callback, this code is on the UI thread without an ambient context.
+            SynchronizationContext.SetSynchronizationContext(null);
+            first = fake.Add("A");
+            fake.Add("B");
+            fake.ExpectHighlight(null);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(dispatcher);
+        }
+
+        var changes = new List<bool>();
+        first.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(CallItem.IsPlaying))
+            {
+                Check(ReferenceEquals(SynchronizationContext.Current, dispatcher), "Highlight changed off the UI dispatcher.");
+                changes.Add(first.IsPlaying);
+            }
+        };
+
+        await fake.Expect("A");
+        var staleStart = fake.NativeStart!;
+        fake.Finish();
+        await fake.Expect("B");
+        await Task.Run(staleStart);
+        fake.ExpectHighlight("B");
+        fake.Finish();
+        await fake.When(() => fake.Queue.Active == null);
+        fake.ExpectHighlight(null);
+        Check(changes.SequenceEqual([true, false]), "The bound item must notify once on start and once on completion.");
+        await fake.Queue.StopAsync();
+        Pass("Automatic start and advance publish observable highlights on the UI dispatcher; an old native callback cannot restore one");
+    }
+
+    private static async Task ReplacementHighlights()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var recording = fake.Add("A", show: false);
+        var visible = new CallItem { BackendId = "A", LiveState = new("https://scanner.test", "A") };
+        fake.RefreshCard(visible);
+        await fake.Expect("A");
+        Check(fake.Cards.Single() == visible && visible.IsPlaying && !recording.IsPlaying,
+            "The bound card must highlight even when playback used a different instance.");
+
+        var replacement = new CallItem { BackendId = "a", LiveState = new("https://scanner.test", "a") };
+        fake.RefreshCard(replacement);
+        Check(fake.Cards.Single() == replacement && replacement.IsPlaying && !visible.IsPlaying,
+            "Replacing the same recording's card must transfer its highlight.");
+        await fake.Queue.StopAsync();
+        fake.ExpectHighlight(null);
+        await fake.Queue.SelectAsync(replacement);
+        await fake.Expect("A");
+        Check(replacement.IsPlaying && fake.Cards.Single() == replacement,
+            "Tapping the replacement must play its queued recording and highlight the replacement.");
+        fake.Finish();
+        await fake.When(() => fake.Queue.Active == null);
+        fake.ExpectHighlight(null);
+        Pass("Different model instances and replacement cards preserve automatic and manual highlighting");
+    }
+
+    private static async Task SeekForward()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        fake.Add("A");
+        var b = fake.Add("B", 12);
+        var c = fake.Add("C", 0);
+        var d = fake.Add("D", 12);
+        fake.Add("E");
+        await fake.Expect("A");
+        fake.Finish();
+        await fake.Expect("B");
+        await fake.Queue.SelectAsync(d);
+        await fake.Expect("D");
+        fake.Finish();
+        await fake.Expect("E");
+        fake.Add("F");
+        fake.Finish();
+        await fake.Expect("F");
+        await fake.Queue.StopAsync();
+        Check(fake.Queue.LastOutcome(b) == LivePlaybackOutcome.Canceled && fake.Queue.LastOutcome(c) == null,
+            "The canceled B and bypassed C must have distinct outcomes.");
+        Pass("Active B → tap D → D, E, F in arrival order with different and duplicate timestamps");
+    }
+
+    private static async Task SeekBackward()
+    {
+        var fake = new Audio();
+        var a = fake.Add("A");
+        var b = fake.Add("B");
+        var c = fake.Add("C");
+        var d = fake.Add("D");
+        fake.Add("E");
+        fake.Queue.Start();
+        await fake.Queue.SelectAsync(a);
+        await fake.Expect("A");
+        fake.Finish();
+        await fake.Expect("B");
+        fake.Finish();
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+
+        await fake.Queue.SelectAsync(b);
+        await fake.Expect("B");
+        fake.Finish();
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+        fake.Finish();
+        await fake.Expect("E");
+        await fake.Queue.StopAsync();
+        Check(fake.Queue.WasCompleted(c) && fake.Queue.WasCompleted(b) && fake.Queue.WasCompleted(d),
+            "A backward seek must preserve prior completion and record real new completions.");
+        Pass("Active D → tap B → B, C, D, E including completed replays");
+    }
+
+    private static async Task IdleOrStopped(bool running)
+    {
+        var fake = new Audio();
+        fake.Add("A");
+        var b = fake.Add("B");
+        fake.Add("C");
+        if (running)
+            fake.Queue.Start();
+        await fake.Queue.SelectAsync(b);
+        await fake.Expect("B");
+        fake.Finish();
+        if (running)
+        {
+            await fake.Expect("C");
+            fake.Finish();
+        }
+        await fake.When(() => fake.Queue.Active == null);
+        Check(fake.Queue.Running == running, "A tap must preserve the session state.");
+        if (!running)
+            Check(fake.Starts.SequenceEqual(["B"]), "Stopped selection must play exactly once.");
+        await fake.Queue.StopAsync();
+        Pass(running ? "An idle Running seek continues through newer calls" : "A stopped seek plays one call and stays stopped");
+    }
+
+    private static async Task RestartActive()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var b = fake.Add("B");
+        fake.Add("C");
+        fake.Add("D");
+        await fake.Expect("B");
+        await fake.Queue.SelectAsync(b);
+        await fake.Expect("B");
+        fake.Finish();
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+        await fake.Queue.StopAsync();
+        Pass("Tapping the playing card restarts native playback before C and D");
+    }
+
+    private static async Task FailedPreparation(bool broken)
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var a = fake.Add("A");
+        var b = fake.Add("B");
+        fake.Add("C");
+        fake.Add("D");
+        await fake.Expect("A");
+        fake.PrepareOverride = (call, _, _) =>
+        {
+            if (call != b)
+                return Task.FromResult<Audio.Clip?>(new(call));
+            return broken ? Task.FromException<Audio.Clip?>(new IOException("corrupt data")) : Task.FromResult<Audio.Clip?>(null);
+        };
+        await fake.Queue.SelectAsync(b);
+        Check(fake.Prepared.SequenceEqual(["A", "B"]) && fake.Queue.Active == a && !fake.PlayToken.IsCancellationRequested,
+            "An unusable replacement must leave the active native player untouched.");
+        fake.Finish();
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+        await fake.Queue.StopAsync();
+        Pass(broken ? "Preparation failure preserves A and the subsequent FIFO" : "Unavailable manual target preserves A and the subsequent FIFO");
+    }
+
+    private static async Task RapidSelections()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        fake.Add("A");
+        var b = fake.Add("B");
+        var c = fake.Add("C");
+        var d = fake.Add("D");
+        fake.Add("E");
+        await fake.Expect("A");
+        var old = new TaskCompletionSource<Audio.Clip?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var middle = new TaskCompletionSource<Audio.Clip?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.PrepareOverride = (call, _, _) => call == b ? old.Task : call == c ? middle.Task :
+            Task.FromResult<Audio.Clip?>(new(call));
+        var first = fake.Queue.SelectAsync(b);
+        var second = fake.Queue.SelectAsync(c);
+        await fake.Queue.SelectAsync(d);
+        old.SetResult(new(b));
+        middle.SetResult(new(c));
+        await Task.WhenAll(first, second);
+        await fake.Expect("D");
+        fake.Finish();
+        await fake.Expect("E");
+        Check(fake.Starts.SequenceEqual(["A", "D", "E"]), "Stale preparation must never gain native ownership.");
+        await fake.Queue.StopAsync();
+        Pass("Rapid B, C, D taps discard stale results and play D then E");
+    }
+
+    private static async Task SilentProcessing()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var a = fake.Add("A");
+        await fake.Expect("A");
+        fake.Queue.SetAudio(false);
+        var b = fake.Add("B");
+        var c = fake.Add("C");
+        await fake.When(() => fake.Queue.Active == null);
+        fake.ExpectHighlight(null);
+        Check(fake.Queue.Running && fake.Queue.LastOutcome(a) == LivePlaybackOutcome.Silent &&
+            fake.Queue.LastOutcome(b) == LivePlaybackOutcome.Silent && fake.Queue.LastOutcome(c) == LivePlaybackOutcome.Silent &&
+            fake.Prepared.SequenceEqual(["A"]), "Audio Off must interrupt automatic audio and process metadata without preparing B or C.");
+        await fake.Queue.SelectAsync(b);
+        await fake.Expect("B");
+        fake.Add("D");
+        fake.ExpectHighlight("B");
+        fake.Finish();
+        await fake.When(() => fake.Queue.Active == null);
+        fake.ExpectHighlight(null);
+        fake.Queue.SetAudio(true);
+        fake.Add("E");
+        await fake.Expect("E");
+        Check(fake.Starts.SequenceEqual(["A", "B", "E"]), "Manual playback must work with Audio Off, and On must not replay D.");
+        await fake.Queue.StopAsync();
+        Pass("Audio Off processes automatically without preparing audio and permits an explicit tap");
+    }
+
+    private static async Task RecoveredAudio()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var a = fake.Add("A", audio: false);
+        var b = fake.Add("B", audio: false);
+        fake.Add("C");
+        fake.Add("D");
+        await fake.Expect("C");
+        fake.UpdateAudio(b);
+        fake.UpdateAudio(a);
+        fake.UpdateAudio(b);
+        Check(fake.Queue.WaitingCount == 3 && fake.Starts.SequenceEqual(["C"]), "Availability updates must preserve the active clip and count.");
+        fake.Finish();
+        await fake.Expect("A");
+        fake.Finish();
+        await fake.Expect("B");
+        fake.Finish();
+        await fake.Expect("D");
+        await fake.Queue.StopAsync();
+        Pass("Recovered B then A wait for C, and play A then B then D once");
+    }
+
+    private static async Task StopPlay()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        fake.Add("A");
+        fake.Add("B");
+        await fake.Expect("A");
+        var stopping = fake.Queue.StopAsync();
+        fake.ExpectHighlight(null);
+        fake.Queue.Start();
+        fake.ExpectHighlight(null);
+        fake.Add("C");
+        fake.Add("D");
+        await stopping;
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+        Check(fake.Starts.SequenceEqual(["A", "C", "D"]), "Old callbacks and pending B must not affect a new session.");
+        await fake.Queue.StopAsync();
+        Pass("Stop during playback followed by Play starts fresh");
+    }
+
+    private static async Task Navigate()
+    {
+        var fake = new Audio();
+        fake.Add("A");
+        fake.Add("B");
+        var c = fake.Add("C");
+        fake.Add("D");
+        fake.Add("E");
+        fake.Queue.Start();
+        await fake.Queue.SelectAsync(c);
+        await fake.Expect("C");
+        await fake.Queue.NavigateAsync(-1);
+        await fake.Expect("B");
+        await fake.Queue.NavigateAsync(1);
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+        fake.Finish();
+        await fake.Expect("E");
+        await fake.Queue.StopAsync();
+        Pass("Previous and Next set a new traversal that continues C, D, E");
+    }
+
+    private static async Task Jump(bool automatically)
+    {
+        var fake = new Audio();
+        if (automatically)
+            fake.Queue.Configure(new(true, 1, true, 2));
+        fake.Queue.Start();
+        fake.Add("A");
+        await fake.Expect("A");
+        var b = fake.Add("B");
+        fake.Add("C", audio: false);
+        fake.Add("D");
+        fake.Add("E");
+        if (automatically)
+        {
+            Check(fake.Jumps == 0 && fake.Warnings == 1 && fake.Queue.WaitingCount == 3 && fake.Queue.Active?.BackendId == "A",
+                "Automatic Jump must wait for A; missing and active calls do not count.");
+            fake.Finish();
+            await fake.When(() => fake.Jumps == 1);
+        }
+        else
+            await fake.Queue.JumpAsync();
+
+        fake.ExpectHighlight(null);
+        fake.Add("F");
+        fake.Add("G");
+        await fake.Expect("F");
+        fake.Finish();
+        await fake.Expect("G");
+        Check(fake.Jumps == 1 && fake.Starts.SequenceEqual(["A", "F", "G"]) &&
+            fake.Queue.LastOutcome(b) == LivePlaybackOutcome.Skipped && !fake.Queue.WasCompleted(b),
+            "Jump must skip through the latest arrival at the boundary with a separate outcome.");
+        await fake.Queue.StopAsync();
+        Pass(automatically ? "Automatic Jump finishes A, skips B–E including late arrivals, and plays F then G" :
+            "Manual Jump stops A, skips existing backlog, and plays F then G");
+    }
+
+    private static async Task ExplicitSeekCancelsJump()
+    {
+        var fake = new Audio();
+        fake.Queue.Configure(new(true, 1, true, 2));
+        fake.Queue.Start();
+        var a = fake.Add("A");
+        await fake.Expect("A");
+        fake.Add("B");
+        fake.Add("C");
+        fake.Add("D");
+        await fake.Queue.SelectAsync(a);
+        await fake.Expect("A");
+        fake.Finish();
+        await fake.Expect("B");
+        fake.Finish();
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+        Check(fake.Jumps == 0 && fake.Warnings == 1, "An explicit seek must cancel the pending jump and retain the warning episode.");
+        await fake.Queue.StopAsync();
+        Pass("Explicit selection wins over a pending automatic Jump and reaches B, C, D");
+    }
+
+    private static async Task JumpRetiresRecovery()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var a = fake.Add("A", audio: false);
+        fake.Add("B");
+        await fake.Expect("B");
+        await fake.Queue.JumpAsync();
+        fake.UpdateAudio(a);
+        fake.Add("C");
+        fake.Add("D");
+        await fake.Expect("C");
+        fake.Finish();
+        await fake.Expect("D");
+        Check(fake.Starts.SequenceEqual(["B", "C", "D"]), "Late audio before an old boundary cannot be re-admitted.");
+        await fake.Queue.StopAsync();
+        Pass("New audio for an earlier unavailable call cannot cross a Jump boundary");
+    }
+
+    private static async Task Display()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var a = fake.Add("A", 1);
+        await fake.Expect("A");
+        var b = fake.Add("B", 10);
+        var c = fake.Add("C", 45);
+        Check(fake.Cards.SequenceEqual([a, c, b]) && fake.Queue.WaitingCount == 2, "Waiting cards cannot displace active A.");
+        b.Timestamp = c.Timestamp.AddHours(1);
+        fake.RefreshCard(b);
+        Check(fake.Cards.SequenceEqual([a, b, c]) && fake.Starts.SequenceEqual(["A"]), "Metadata correction changes only display order.");
+        fake.Finish();
+        await fake.Expect("B");
+        fake.Finish();
+        await fake.Expect("C");
+        await fake.Queue.StopAsync();
+        Pass("The active card stays at the top and timestamp corrections do not affect FIFO");
+    }
+
+    private static async Task History(bool running)
+    {
+        var fake = new Audio();
+        if (running)
+        {
+            fake.Queue.Start();
+            fake.Add("A");
+            await fake.Expect("A");
+        }
+        fake.Add("B", audio: false);
+        await fake.Queue.SetHistoryAsync(true);
+        fake.ExpectHighlight(null);
+        fake.Add("C");
+        fake.UpdateAudio(fake.Queue.Snapshot().First(item => item.BackendId == "B"));
+        await fake.Queue.SetHistoryAsync(false);
+        fake.ExpectHighlight(null);
+        fake.Add("D");
+        fake.Add("E");
+        if (running)
+        {
+            await fake.Expect("D");
+            fake.Finish();
+            await fake.Expect("E");
+        }
+        else
+            Check(fake.Starts.Count == 0 && !fake.Queue.Running, "History return must not start a stopped session.");
+        await fake.Queue.StopAsync();
+        Pass(running ? "History gives up audio and Running Live skips the whole missed backlog" :
+            "Returning from History preserves the Stopped session");
+    }
+
+    private static async Task FailedPlayback()
+    {
+        var fake = new Audio();
+        fake.Queue.Start();
+        var a = fake.Add("A");
+        fake.Add("B");
+        fake.Add("C");
+        await fake.Expect("A");
+        fake.Fail();
+        await fake.Expect("B");
+        fake.Finish();
+        await fake.Expect("C");
+        Check(fake.Queue.LastOutcome(a) == LivePlaybackOutcome.Failed && !fake.Queue.WasCompleted(a) &&
+            fake.Starts.SequenceEqual(["A", "B", "C"]), "A native failure advances once with its own outcome.");
+        await fake.Queue.StopAsync();
+        Pass("Native playback failure advances once; failed audio is not marked complete");
+    }
+
+    private static async Task BacklogPerformance()
+    {
+        var fake = new Audio();
+        fake.Queue.Configure(new(false, 80, false, 100));
+        fake.Queue.Start();
+        fake.Add("A");
+        await fake.Expect("A");
+        var sw = Stopwatch.StartNew();
+        for (var i = 0; i < 100_000; i++)
+            fake.Add(i.ToString(), show: false);
+        sw.Stop();
+        Check(fake.Queue.WaitingCount == 100_000 && fake.Cards.Count == 1,
+            "Queue size must be independent of card count.");
+        var same = new CallItem { LiveState = new("https://scanner.test", "42"), BackendId = "42" };
+        Check(!fake.Queue.Admit(same) && fake.Queue.WaitingCount == 100_000,
+            "Duplicate identity must preserve the count and position.");
+        await fake.Queue.JumpAsync();
+        Check(fake.Queue.WaitingCount == 0, "Jump must discard the entire backlog.");
+        Pass($"100,000 in-memory arrivals in {sw.ElapsedMilliseconds} ms; exact count independent of cards");
+    }
+
+    private static void Pass(string test) => Console.WriteLine($"PASS {test}");
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+
+    private sealed class Audio
+    {
+        internal sealed record Clip(CallItem Card) : IDisposable { public void Dispose() { } }
+        private TaskCompletionSource? _playing;
+        private readonly Channel<string> _started = Channel.CreateUnbounded<string>();
+        private readonly bool _startFromWorker;
+        internal readonly List<string> Starts = [];
+        internal readonly List<string> Attempts = [];
+        internal readonly List<string> Prepared = [];
+        internal readonly ObservableCollection<CallItem> Cards = [];
+        internal readonly LiveQueueController<Clip> Queue;
+        internal int Warnings;
+        internal int Jumps;
+        internal Func<CallItem, bool, CancellationToken, Task<Clip?>>? PrepareOverride;
+        internal Func<Task>? NativeStart { get; private set; }
+        internal Task? StartGate { get; set; }
+        internal Task? ReleaseGate { get; set; }
+        internal Task NaturalEnd => _playing!.Task;
+        internal CancellationToken PlayToken { get; private set; }
+
+        internal Audio(bool startFromWorker = false)
+        {
+            _startFromWorker = startFromWorker;
+            var dispatcher = (Dispatcher)SynchronizationContext.Current!;
+            Queue = new(call => call.AudioUrl.Length != 0, _ => false, _ => false, Prepare, Play, dispatcher.Dispatch);
+            Queue.BacklogWarning += _ => Warnings++;
+            Queue.Jumped += () => Jumps++;
+            Queue.ActiveChanged += call =>
+            {
+                Check(dispatcher.IsDispatcherThread, "Active recording changed off the UI dispatcher.");
+                LiveCardDisplay.ShowActive(Cards, call, RefreshCard);
+                ExpectHighlight(call?.BackendId);
+            };
+        }
+
+        internal CallItem Add(string id, int offset = 1, bool audio = true, bool show = true)
+        {
+            var item = new CallItem
+            {
+                BackendId = id,
+                AudioUrl = audio ? "fake.wav" : string.Empty,
+                Timestamp = new DateTime(2026, 1, 1).AddSeconds(offset),
+                LiveState = new("https://scanner.test", id)
+            };
+            Check(Queue.Admit(item), $"Duplicate fixture ID {id}.");
+            if (show)
+                RefreshCard(item);
+            return item;
+        }
+
+        internal void UpdateAudio(CallItem item)
+        {
+            item.AudioUrl = "recovered.wav";
+            Queue.Updated(item);
+        }
+
+        internal void RefreshCard(CallItem item) => LiveCardDisplay.Place(Cards, item, Queue.Active, Queue.PositionOf, 100);
+
+        private Task<Clip?> Prepare(CallItem call, bool manual, CancellationToken token)
+        {
+            Prepared.Add(call.BackendId);
+            return PrepareOverride?.Invoke(call, manual, token) ?? Task.FromResult<Clip?>(new(call));
+        }
+
+        private async Task Play(Clip clip, CallItem call, bool backlog, Func<Task> onStarted, CancellationToken token)
+        {
+            Check(_playing == null && clip.Card == call, "The real controller must grant exactly one native player ownership.");
+            _playing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            PlayToken = token;
+            NativeStart = onStarted;
+            Attempts.Add(call.BackendId);
+            try
+            {
+                if (StartGate is { } start)
+                    await start.WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (_startFromWorker)
+                    await Task.Run(onStarted);
+                else
+                    await onStarted();
+                Starts.Add(call.BackendId);
+                _started.Writer.TryWrite(call.BackendId);
+                await _playing.Task.WaitAsync(token);
+            }
+            finally
+            {
+                if (ReleaseGate is { } release)
+                    await release;
+                _playing = null;
+            }
+        }
+
+        internal void Finish() => _playing!.SetResult();
+        internal void Fail() => _playing!.SetException(new IOException("native playback error"));
+
+        internal async Task Expect(string id)
+        {
+            var actual = await _started.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Check(actual == id, $"Expected {id}; got {actual}. Played [{string.Join(", ", Starts)}].");
+            ExpectHighlight(id);
+        }
+
+        internal void ExpectHighlight(string? id)
+        {
+            var active = Cards.Where(card => card.IsPlaying).ToArray();
+            Check(id == null ? active.Length == 0 : active.Length == 1 &&
+                string.Equals(active[0].BackendId, id, StringComparison.OrdinalIgnoreCase) && active[0] == Cards[0],
+                $"Expected only {id ?? "no card"} highlighted, found [{string.Join(", ", active.Select(card => card.BackendId))}].");
+        }
+
+        internal async Task When(Func<bool> predicate)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!predicate())
+                await Task.Delay(1, timeout.Token);
+        }
+    }
+
+    private sealed class Dispatcher : SynchronizationContext, IDisposable
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _callbacks = new();
+        private readonly int _threadId = Environment.CurrentManagedThreadId;
+
+        internal bool IsDispatcherThread => Environment.CurrentManagedThreadId == _threadId;
+
+        public override void Post(SendOrPostCallback callback, object? state) => _callbacks.Add((callback, state));
+
+        internal Task Dispatch(Action action)
+        {
+            if (IsDispatcherThread)
+            {
+                action();
+                return Task.CompletedTask;
+            }
+
+            var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Post(_ =>
+            {
+                try
+                {
+                    action();
+                    result.SetResult();
+                }
+                catch (Exception error)
+                {
+                    result.SetException(error);
+                }
+            }, null);
+            return result.Task;
+        }
+
+        internal void Run(Func<Task> work)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try
+            {
+                var operation = work();
+                while (!operation.IsCompleted && _callbacks.TryTake(out var item, TimeSpan.FromSeconds(10)))
+                    item.Callback(item.State);
+                if (!operation.IsCompleted)
+                    throw new TimeoutException("The test dispatcher did not finish.");
+                operation.GetAwaiter().GetResult();
+            }
+            finally { SetSynchronizationContext(previous); }
+        }
+
+        public void Dispose() => _callbacks.Dispose();
+    }
+}

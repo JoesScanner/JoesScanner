@@ -42,3 +42,9 @@
 - Ask for clarification only when necessary.
 - Report changed files, testing results, and remaining risks.
 - Do not claim an issue is resolved without supporting evidence.
+
+## Architectural contract and change control
+
+Read docs/ARCHITECTURE.md and the applicable Blueprint, behavioral contract, flowchart and transition rows before every application change. Follow docs/CHANGE_CONTROL.md for every increment, including emergency and platform work. Identify affected requirement IDs and transitions. Preserve approved behavior outside the authorized scope. Fix departures from the design in code. Report conflicts and obtain owner approval for intentional behavioral changes before implementation.
+
+Never add competing schedulers, duplicate state ownership or redundant user controls without authorization. Never weaken or remove regression assertions to obtain a pass. Include affected specifications, diagrams, implementation and regression tests in the same changeset. Run applicable regression tests, report the evidence class and distinguish simulator, physical-device and owner acceptance. A disagreement between implementation and authoritative design keeps the increment open. Explicit owner approval is required to push, merge, deploy, submit or publish.
