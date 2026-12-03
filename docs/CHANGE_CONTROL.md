@@ -9,4 +9,3 @@ Every application modification requires a comparison with the approved Master Bl
 5. Include documentation, implementation and corresponding executable regression assertions in the same reviewable changeset. Separate local commits may form one changeset. Record failing-before and passing-after evidence where practical.
 6. Exercise the normal entry point and verify observable outcomes. Distinguish automated shared logic, simulated transport, simulator, native physical-device and owner acceptance. Record platform, configuration, input, expectation, actual result and supporting evidence for each test. List untested requirements explicitly.
 7. Compare the resulting code with the approved design. Any disagreement, unresolved conflict or required missing evidence keeps the increment open. Owner approval is required for merge, deployment, submission or publication.
-

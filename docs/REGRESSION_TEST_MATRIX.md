@@ -16,3 +16,10 @@ Run `dotnet run --project tests/CallCardOptions.Tests -c Release` with the pinne
 
 For a silent-mode reproduction, record which Live view is selected, whether the reader was at the Live edge, the app identity/version and whether audio and monitoring were initially active. Capture identifiers of visible cards before and after the transition. For a detached reader, verify the anchor and New Calls instead. Check for actual media downloads independently of the absence of sound.
 
+### Native follow and intentional reading gate
+
+Use an isolated recorder or an authorized read-only live recorder with a private Release identity. In Combined, start at index zero and present at least 30 eligible calls with Audio Off. Verify a native cell's contents against the latest admission. The backing collection alone cannot establish what the user sees.
+
+On Android, let layout settle, then use the acceptance probe to call `RecyclerView.ScrollBy(0, list.Height)` without delivering a touch or wheel event. Admit one more recording and wait for layout. The first visible adapter position must return to zero and New Calls must remain zero. Then inject a touchscreen swipe inside the list on its actual Android display and confirm that the native list received drag events. Admit another recording. The reader must retain its anchor and count one unseen call. A swipe without verified input delivery is inconclusive.
+
+On iOS, burst ten calls at a time until 100 have arrived. Compare the first visible UICollectionView cell's rendered transcript and index with the newest presented identity. On Windows, inspect rendered TextBlocks within the visible CollectionView bounds. Repeat with delayed native layout and with the reader intentionally detached. Retain a separate screen-off Android trial with admission evidence captured before wake. See the [December 3 evidence and limitations](acceptance/2026-12-03-silent-live.md).

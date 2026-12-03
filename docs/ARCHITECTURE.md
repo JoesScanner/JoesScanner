@@ -17,6 +17,8 @@ The [November 24 Master Blueprint](historical/JoesScanner_Rebuild_Blueprint_v0.2
 
 A source commit identifies when a behavior was documented. It cannot on its own authorize changing the design. If two applicable decisions remain incompatible, record their wording and source and seek an owner decision before implementing the affected behavior.
 
+The November project conversation also contains an attachment with the Blueprint's name. Subsequent project discussions cite the November 21 chart titles, including the processing return loop. Those references establish provenance but do not recover the original drawings. The preserved Blueprint, rebuild playback contract and historical test source have SHA-256 digests `9b2bf578fe1b1b4e96c3adbf5b8b072ed84a80e00dde0064bc6bde6abbdafb06`, `cebdd5ec3f8ef8039ea138228db9be86c897fef458126ac2a24a4b81be99ebcd` and `dcba6eaf3c45c134927127ed6a9b99049fdc85f161a42dec3a2ac097defed7f5`, respectively. [November Blueprint discussion](https://chatgpt.com/g/g-p-69210aa25d3c81919e4cbd41e6c9e6e5-joesscanner/c/6afdf1ea-9d60-83e8-9037-e4824caab1af)
+
 ## Responsibility boundaries
 
 | Component | Owns | Must keep independent |
@@ -28,4 +30,3 @@ A source commit identifies when a behavior was documented. It cannot on its own 
 | Playback ownership and platform player | One Live or History lease, one current clip, current request generation and completion outcome | A delayed start, duplicate end or cancellation cannot commit a different clip |
 | Display and per-view reader | Present eligible cards once, retain stable slots and an intentional reading anchor | No audio requests, entitlement changes, journal advancement or connection lifecycle |
 | Favorites store and sync | Permanent user and recorder associations, offline changes and conflict-safe revisions | Local Only permits independent recorder access and device-local Favorites only |
-

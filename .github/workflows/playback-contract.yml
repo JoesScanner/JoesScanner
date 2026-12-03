@@ -22,4 +22,3 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet run --project tests/CallCardOptions.Tests -c Release
-
