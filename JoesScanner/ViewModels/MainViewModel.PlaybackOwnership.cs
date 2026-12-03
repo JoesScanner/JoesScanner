@@ -83,6 +83,32 @@ namespace JoesScanner.ViewModels
             ResetScheduler();
         }
 
+        private Task _silentBacklog = Task.CompletedTask;
+
+        private void EnterSilentMode()
+        {
+            ResetLiveTraversal();
+            SetPlaybackRetry(null);
+            InvalidateLivePlayback();
+            var run = _monitoring.Current;
+            _silentBacklog = _monitoring.CanRecover(run)
+                ? Task.WhenAll(LiveQueueScopes().Select(scope => ProcessSilentScopeAsync(scope, run!.Token)))
+                : Task.CompletedTask;
+        }
+
+        private async Task ProcessSilentScopeAsync(DurableLiveQueue.Run scope, CancellationToken token)
+        {
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, scope.Operation?.Token ?? default);
+            try
+            {
+                await _durableQueue.ProcessSilentBacklogAsync(scope, LocalRecoveryFloor(scope),
+                    ex => AppLog.Add(() => $"Live queue storage unavailable; retrying silent processing ({ex.GetType().Name})."),
+                    lifetime.Token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested || scope.Operation?.Token.IsCancellationRequested == true) { }
+            catch (Exception ex) { AppLog.Add(() => $"Could not retire pending Live audio ({ex.GetType().Name})."); }
+        }
+
         private void BeginAudioAtLiveEdge(bool skipOutstandingRecovery = false)
         {
             ResetAutomaticAudioSource();

@@ -22,7 +22,6 @@ internal sealed partial class LiveReadingViewport
     private void StartNativeInput()
     {
         _nativeInput = Stopwatch.GetTimestamp();
-        _programmaticScroll = null;
         CancelPendingScroll();
     }
 #endif

@@ -256,8 +256,8 @@ namespace JoesScanner.ViewModels
             AudioEnabled = enabled;
             if (!enabled)
             {
-                ResetLiveTraversal();
-                InvalidateLivePlayback();
+                EnterSilentMode();
+                return _silentBacklog;
             }
             return WaitForLiveEdgeAsync(CancellationToken.None);
         }

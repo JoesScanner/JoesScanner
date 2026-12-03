@@ -521,12 +521,16 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
                 if (_audioEnabled == value)
                     return;
 
-                if (value)
-                    BeginAudioAtLiveEdge(skipOutstandingRecovery: true);
-                _audioEnabled = value;
+                // Reserve the transition in the same FIFO as recorder admissions.
+                lock (_audioAdmissionGate)
+                {
+                    if (value)
+                        BeginAudioAtLiveEdge(skipOutstandingRecovery: true);
+                    _audioEnabled = value;
+                    if (!value)
+                        EnterSilentMode();
+                }
                 NotifyPlaybackResumeState();
-                if (!value)
-                    _ = StopAudioFromToggleAsync();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(AudioButtonText));
                 OnPropertyChanged(nameof(AudioButtonBackground));
@@ -1288,13 +1292,19 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
             });
         }
 
+        private readonly object _audioAdmissionGate = new();
+
         private Task<DurableLiveQueue.Observation> SaveLiveObservationAsync(DurableLiveQueue.Run run, string id, DateTimeOffset? recordedAt,
             LiveCallSnapshot snapshot, RecordingOrigin origin, bool existingOnly, CancellationToken token,
-            string? recoveryWindowId = null, bool historyBaseline = false, bool skipAutomatic = false) =>
-            _durableQueue.ObserveWithPositionAsync(run, id, recordedAt, snapshot, token, origin, existingOnly,
+            string? recoveryWindowId = null, bool historyBaseline = false, bool skipAutomatic = false)
+        {
+            var filter = _filterService.CaptureAutomaticFilter(run.ServerId, run.Server);
+            lock (_audioAdmissionGate)
+                return _durableQueue.ObserveWithPositionAsync(run, id, recordedAt, snapshot, token, origin, existingOnly,
                 ex => AppLog.Add(() => $"Live queue storage unavailable; retrying the recording ({ex.GetType().Name})."),
                 recoveryWindowId: recoveryWindowId, historyBaseline: historyBaseline,
-                skipAutomatic: skipAutomatic, excludeMetadata: _filterService.CaptureAutomaticFilter(run.ServerId, run.Server));
+                skipAutomatic: skipAutomatic || !_audioEnabled, excludeMetadata: filter);
+        }
 
         private Task StopMonitoringCoreAsync()
         {
@@ -1436,13 +1446,16 @@ private async Task SetAudioEnabledAsync(bool enabled, string reason)
 {
     try
     {
+        if (!enabled && !AudioEnabled)
+            await StopAudioFromToggleAsync();
         AudioEnabled = enabled;
 
         LastQueueEvent = reason;
 
         if (!enabled)
         {
-            await StopAudioFromToggleAsync();
+            await _silentBacklog;
+            if (AudioEnabled) return;
 
             _lastPlayedCall = null;
 

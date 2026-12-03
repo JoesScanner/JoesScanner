@@ -6,6 +6,8 @@ This is the canonical ordering contract for Live and History.
 
 SQLite admits each recording under its recorder, endpoint, account and recording ID. The first admission assigns a durable arrival sequence. The journal tracks pending audio independently of the visible cards. Readiness, entitlement, the selected audio source, talkgroup filters, grouping, Favorites priority and recovery boundaries determine which pending recording may play next. The waiting indicator counts eligible ready recordings.
 
+ING-06 applies when Audio Off is selected in the middle of a clip as well as when a listening run starts silently. Pending automatic recordings within the current recorder and account playback boundaries reach terminal silent dispositions, including recordings without audio references. New silent arrivals are processed individually. This transition requires no later recorder poll, download, elapsed recording duration or player callback. ING-07 establishes an ordered boundary when Audio On resumes.
+
 During ordinary automatic listening, the first native start presents a recording at the top of the Live timeline. During explicit manual review or with Audio Off, eligible arrivals appear immediately. Turning Audio Off also presents retained eligible observations from the current recorder sessions. Existing cards retain their relative order. A native end confirms completion in the journal. Completion alone leaves the display in place. A metadata correction updates the existing card. A completed or skipped journal entry retains its disposition across later observations, grouping changes and payload compaction.
 
 ```mermaid
@@ -94,6 +96,7 @@ stateDiagram-v2
 ### Live reading
 
 - Visual Live-follow starts at the actual top of each list. Scrolling the first card partly out of view is enough to leave the edge. While reading, the display preserves a retained card and its viewport offset where native layout permits. Transcript growth or correction keeps the same recording card, and transcript-only updates leave playback alone.
+- A layout-driven scroll after a prepend cannot establish reader intent. A following viewport returns to the newest presented card even if native layout finishes after the initial scroll adjustment. A deliberate scroll away retains the reader's anchor.
 - Combined, Favorites and each recorder panel retain their own reading position and **New Calls** count. Count newly presented cards while reading if the card is still in that projection. Metadata updates and Favorite edits can change the displayed content independently of that count.
 - **New Calls** scrolls just its own list to the newest card and clears its count, as does deliberately scrolling back to the edge. Monitoring, audio playback and the durable queue continue at their current positions.
 - **Waiting** counts eligible ready automatic audio and excludes the active recording. **Jump to Live** still applies the audio and queue boundary described above. Stop retires deferred scroll work while retaining displayed cards, and a fresh listening session resets the reading positions and counts.

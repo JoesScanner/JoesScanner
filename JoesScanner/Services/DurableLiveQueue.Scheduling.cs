@@ -162,4 +162,20 @@ public sealed partial class DurableLiveQueue
             CommitRuns(runs, transaction, token);
             return true;
         }), token);
+
+    internal Task ProcessSilentBacklogAsync(Run run, long historicalFloor, Action<Exception> report, CancellationToken token) =>
+        InArrivalOrderAsync(() => PersistObservationAsync(() => WithConnectionAsync(token, db =>
+        {
+            using var transaction = db.BeginTransaction();
+            using var retire = EligibleCommand(db, run, historicalFloor, $"""
+                UPDATE live_queue_recordings AS q SET disposition = 2, audio_ready = 0, payload = NULL
+                FROM live_queue_servers s
+                WHERE q.server = s.server AND q.account_scope = s.account_scope AND {EligibleRecording}
+                  AND q.disposition = 0 AND q.arrival_sequence >= s.playback_floor;
+                """);
+            retire.Transaction = transaction;
+            retire.ExecuteNonQuery();
+            run.Commit(transaction, token);
+            return true;
+        }), report, token), token);
 }

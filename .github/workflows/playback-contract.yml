@@ -1,0 +1,25 @@
+name: Playback contract
+on:
+  pull_request:
+    paths:
+      - 'JoesScanner/**'
+      - 'tests/CallCardOptions.Tests/**'
+      - 'docs/**'
+      - 'global.json'
+      - '.github/workflows/playback-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shared-playback:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: global.json
+      - run: dotnet run --project tests/CallCardOptions.Tests -c Release
+

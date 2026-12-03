@@ -1,5 +1,4 @@
 using System.Collections.Specialized;
-using System.Diagnostics;
 using JoesScanner.Models;
 using JoesScanner.Services;
 using JoesScanner.ViewModels;
@@ -10,14 +9,12 @@ internal sealed partial class LiveReadingViewport
 {
 #if !WINDOWS
     private static readonly TimeSpan LayoutDelay = TimeSpan.FromMilliseconds(20);
-    private static readonly TimeSpan ScrollAcknowledgement = TimeSpan.FromMilliseconds(180);
 #endif
     private readonly CollectionView _list;
     private readonly Button _indicator;
     private readonly LiveReadingState _reader;
     private readonly INotifyCollectionChanged _catalog;
 #if !WINDOWS
-    private long? _programmaticScroll;
     private CallItem? _reveal;
     private CallItem? _centeredCard;
     private bool _goToTop;
@@ -209,12 +206,14 @@ internal sealed partial class LiveReadingViewport
             !double.IsFinite(e.VerticalDelta) || e.VerticalDelta == 0)
             return;
 
-        var nativeInput = NativeUserScrolling();
-        var acknowledgingScroll = _programmaticScroll is { } at && Stopwatch.GetElapsedTime(at) < ScrollAcknowledgement;
-        // A native gesture or wheel takes precedence. Without that signal a
-        // layout or our own scroll acknowledgement cannot change reader intent.
-        if (!nativeInput && (acknowledgingScroll || _reader.HasQueuedUpdate))
+        // Native layout can report a scroll long after a prepend has settled.
+        // Only input can detach a following reader or move a saved reading anchor.
+        if (!NativeUserScrolling())
+        {
+            if (_reader.IsFollowing && !NativeAtTop())
+                QueueUpdate();
             return;
+        }
         try
         {
             var position = MeasureCard(index);
@@ -317,7 +316,6 @@ internal sealed partial class LiveReadingViewport
 
     private void Scroll(Action move)
     {
-        _programmaticScroll = Stopwatch.GetTimestamp();
         _applyingNativeScroll = true;
         try { move(); }
         finally { _applyingNativeScroll = false; }

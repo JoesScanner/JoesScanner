@@ -29,6 +29,7 @@ internal static partial class IntelligentLivePlaybackTests
             await ManualReplayExemptsJumpAsync(Path.Combine(directory.FullName, "manual.db"));
             await ManualPreparationFailureAsync(Path.Combine(directory.FullName, "failed.db"));
             await SilentArrivalsAsync(Path.Combine(directory.FullName, "silent.db"));
+            await RetainedDisplayAndFailedPreparationAsync(Path.Combine(directory.FullName, "retention.db"));
             await ForecastDoesNotCommitAsync(Path.Combine(directory.FullName, "forecast.db"));
         }
         finally
@@ -378,6 +379,37 @@ internal static partial class IntelligentLivePlaybackTests
         Check(player.Completed.SequenceEqual(["silent1", "new"]),
             "Audio Off permits explicit one-shot playback and Audio On plays only new automatic arrivals.");
         Console.WriteLine("PASS Audio Off processes visible arrivals silently and leaves explicit replay available");
+    }
+
+    private static async Task RetainedDisplayAndFailedPreparationAsync(string path)
+    {
+        var player = new HandoffAudio();
+        var live = new MainViewModel(new PlaybackOwnership(), player, path);
+        await live.StartForTestAsync();
+        await live.AddForTestAsync("failed-head", visible: false);
+        await live.AddForTestAsync("offscreen-successor", visible: false);
+        for (var index = 1; index <= 700; index++)
+        {
+            var id = $"shown-{index}";
+            await live.AddForTestAsync(id, previouslyPlayed: true);
+            await live.MarkCompletedForTestAsync(id);
+        }
+        Check(live.Calls.Count == 500 && live.Calls[0].BackendId == "shown-700" &&
+            live.Calls[^1].BackendId == "shown-201",
+            "UI-04: presenting 700 recordings retains the newest 500 in stable order.");
+        var attempts = new List<string>();
+        live.PrepareForTest = (id, _) =>
+        {
+            attempts.Add(id);
+            return id == "failed-head" ? Task.FromException(new IOException("Unavailable fixture audio")) : Task.CompletedTask;
+        };
+        await live.StartQueueForTestAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await live.StartQueueForTestAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Check(attempts.SequenceEqual(["failed-head", "offscreen-successor"]) &&
+            player.Completed.SequenceEqual(["offscreen-successor"]) &&
+            !await live.IsPendingForTestAsync("offscreen-successor"),
+            "QUE-11/UI-04: bypass the failed preparation once and complete the offscreen successor.");
+        Console.WriteLine("PASS QUE-11 and UI-04: preparation failure advances past a 700-card display workload");
     }
 
     private static TalkgroupKey Group(Guid server, string system, string group) =>
