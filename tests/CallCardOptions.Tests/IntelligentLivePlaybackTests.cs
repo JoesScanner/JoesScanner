@@ -344,13 +344,35 @@ internal static partial class IntelligentLivePlaybackTests
         var player = new HandoffAudio();
         var live = new MainViewModel(new PlaybackOwnership(), player, path);
         await live.StartForTestAsync();
+        await live.AddForTestAsync("waiting");
+        await live.AddForTestAsync("missing-reference", audio: false);
         await live.SetAudioForTestAsync(false);
-        await live.AddForTestAsync("silent1");
-        await live.AddForTestAsync("silent2");
+        var silent = Enumerable.Range(1, 100).Select(i => $"silent{i}").ToArray();
+        var prepared = new List<string>();
+        live.PrepareForTest = (id, _) => { prepared.Add(id); return Task.CompletedTask; };
+        foreach (var id in silent)
+            await live.DeliverForTestAsync(id);
         await live.StartQueueForTestAsync();
-        Check(player.Started.IsEmpty && live.CallsWaiting == 0 && !await live.IsPendingForTestAsync("silent1"),
-            "Audio Off processes arrivals without preparing automatic audio.");
+        using var database = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
+        database.Open();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT recording_id, disposition, audio_ready FROM live_queue_recordings ORDER BY arrival_sequence";
+        var retired = new List<string>();
+        using (var reader = command.ExecuteReader())
+            while (reader.Read())
+            {
+                var id = reader.GetString(0);
+                Check(reader.GetInt32(1) == 2 && !reader.GetBoolean(2),
+                    $"ING-06: {id} must reach a terminal silent disposition, including work pending at Audio Off.");
+                retired.Add(id);
+            }
+        Check(retired.SequenceEqual(new[] { "waiting", "missing-reference" }.Concat(silent)) &&
+            live.Calls.Take(100).Select(card => card.BackendId).SequenceEqual(silent.Reverse()) &&
+            prepared.Count == 0 && player.Started.IsEmpty && live.CallsWaiting == 0,
+            "ING-06: all 100 distinct arrivals must be presented and retired without audio preparation or native starts.");
         await live.SelectForTestAsync("silent1");
+        Check(!live.IsAudioEnabledForTest && player.Completed.SequenceEqual(["silent1"]),
+            "MAN-03: an explicit selection plays once and preserves global Audio Off.");
         await live.SetAudioForTestAsync(true);
         await live.DeliverForTestAsync("new");
         Check(player.Completed.SequenceEqual(["silent1", "new"]),
