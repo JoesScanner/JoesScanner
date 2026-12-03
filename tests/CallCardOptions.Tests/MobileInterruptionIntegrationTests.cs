@@ -219,6 +219,9 @@ internal static class MobileInterruptionIntegrationTests
             await live.SignalInterruptionForTestAsync(LiveInterruptionSource.NativeAudio, device.IsBlocked, device.RoutePaused);
             finish.SetResult();
         };
+        Check(live.MediaPlayStopDescription == "Pause", "A route interruption leaves the queue running.");
+        await live.PressPlayStopForTestAsync().WaitAsync(Timeout);
+        Check(live.MediaPlayStopDescription == "Play", "The first tap explicitly pauses the queue.");
         await live.PressPlayStopForTestAsync().WaitAsync(Timeout);
         await queue.WaitAsync(Timeout);
         Check(!live.InterruptionIsBlockingForTest && player.Completed.SequenceEqual(["route"]) && live.OpenedTransportsForTest == 2,

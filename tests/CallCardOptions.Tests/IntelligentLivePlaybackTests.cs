@@ -344,7 +344,18 @@ internal static partial class IntelligentLivePlaybackTests
     {
         var player = new HandoffAudio();
         var live = new MainViewModel(new PlaybackOwnership(), player, path);
-        await live.StartForTestAsync();
+        Check(live.MediaPlayStopIcon == "mc_play.png", "Stopped with Audio On offers Play.");
+        await live.SetAudioForTestAsync(false);
+        Check(live.MediaPlayStopDescription == "Play", "Stopped with Audio Off offers Play.");
+        await live.PressPlayStopForTestAsync();
+        Check(live.MediaPlayStopIcon == "mc_pause.png" && !live.IsAudioEnabledForTest,
+            "Starting silent monitoring offers Pause and preserves Audio Off.");
+        await live.PressPlayStopForTestAsync();
+        Check(live.MediaPlayStopDescription == "Play", "Explicit queue pause offers Play.");
+        await live.PressPlayStopForTestAsync();
+        Check(live.MediaPlayStopDescription == "Pause" && !live.IsAudioEnabledForTest, "Silent resume preserves Audio.");
+        await live.SetAudioForTestAsync(true);
+        Check(live.MediaPlayStopDescription == "Pause", "Running with Audio On offers Pause.");
         await live.AddForTestAsync("waiting");
         await live.AddForTestAsync("missing-reference", audio: false);
         await live.SetAudioForTestAsync(false);

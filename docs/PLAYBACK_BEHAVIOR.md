@@ -154,3 +154,16 @@ Live controls are Previous, Play/Pause, Stop, Next, Jump to Live and Audio Optio
 ## Backlog and display limits
 
 The defaults log a warning at 80 eligible ready waiting calls and arm automatic Jump at 100. A manual traversal suppresses automatic Jump while active. Explicit Jump and Stop can still retire the traversal. The shared 500-card display limit leaves durable playback records available.
+
+## Main Live queue control
+
+Owner-approved clarification for Master Blueprint 1.0, December 3, 2026.
+
+| Monitoring queue | Audio On | Audio Off |
+| --- | --- | --- |
+| Running | Pause | Pause |
+| Explicitly paused | Play | Play |
+| Stopped | Play | Play |
+
+The icon and accessible name identify the queue action. Pause retains the session and connections. Play resumes an explicitly paused queue or starts a fresh run after Stop. Each action preserves Audio. Idle periods, temporary recorder loss, preparation failure, platform interruption and standalone manual playback retain the underlying queue state. Native media transport continues to follow its playback owner.
+

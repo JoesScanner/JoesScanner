@@ -56,17 +56,43 @@ public partial class MainViewModel
     private Task PauseLiveAsync() => MainThread.InvokeOnMainThreadAsync(() =>
     {
         if ((!IsStandaloneLivePlayback && _monitoring.Current?.IsActive != true) || _playbackOwnership.Live == null) return;
-        CurrentPlayerPause.Set(true);
-        _transportLookups.RetireCurrent();
-        CancelSourceRecoveryJump();
-        _interruption?.DiscardRecovery();
-        NotifyPlaybackResumeState();
+        PauseLive(CurrentPlayerPause);
     });
 
-    private Task ToggleConnectionAsync() =>
-        HasManualLivePlayer ? (ManualOffersPlay ? SystemPlayAsync() : PauseLiveAsync()) :
-        _monitoring.Current == null ? StartMonitoringAsync() :
-        _livePause.IsPaused || ShowPausedPlaybackActions || !AudioEnabled ? SystemPlayAsync() : PauseLiveAsync();
+    private void PauseLive(PlaybackPause pause)
+    {
+        pause.Set(true);
+        _transportLookups.RetireCurrent();
+        CancelSourceRecoveryJump();
+        if (_interruption?.RequiresPlay != true)
+            _interruption?.DiscardRecovery();
+        NotifyPlaybackResumeState();
+    }
+
+    private bool OffersQueuePlay => _monitoring.Current?.IsActive != true || _livePause.IsPaused;
+    public string MediaPlayStopIcon => OffersQueuePlay ? "mc_play.png" : "mc_pause.png";
+    public string MediaPlayStopDescription => OffersQueuePlay ? "Play" : "Pause";
+
+    private Task ToggleConnectionAsync() => MainThread.InvokeOnMainThreadAsync(async () =>
+    {
+        if (_monitoring.Current is not { } run)
+        {
+            await StartMonitoringAsync();
+            return;
+        }
+        if (!run.IsActive) return;
+
+        if (_livePause.IsPaused)
+        {
+            _livePause.Set(false);
+            NotifyPlaybackResumeState();
+            await ResumeListeningQueueAsync(run);
+        }
+        else
+        {
+            PauseLive(_livePause);
+        }
+    });
 
     private bool ActivateFreshListeningSession(MonitoringLifecycle.Run run)
     {
@@ -124,18 +150,20 @@ public partial class MainViewModel
             _livePause.Set(false);
             NotifyPlaybackResumeState();
             if (!AudioEnabled) await ApplyAudioMenuSelectionAsync(PlaybackSpeedStep);
-            if (CanResumePlayback)
-            {
-                await ResumeMobilePlaybackAsync();
-                return;
-            }
-
-            if (_monitoring.CanRecover(run) && AudioEnabled)
-            {
-                _userRunShouldDriveQueue = true;
-                _ = RequestQueuePlaybackAsync("UserPlay", true);
-            }
+            await ResumeListeningQueueAsync(run);
         });
+    }
+
+    private async Task ResumeListeningQueueAsync(MonitoringLifecycle.Run run)
+    {
+        if (!_monitoring.CanRecover(run) || !AudioEnabled) return;
+        if (CanResumePlayback)
+        {
+            await ResumeMobilePlaybackAsync();
+            return;
+        }
+        _userRunShouldDriveQueue = true;
+        await RequestQueuePlaybackAsync("UserPlay", true);
     }
 
     private Task SystemStopAsync()

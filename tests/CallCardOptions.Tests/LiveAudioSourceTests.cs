@@ -280,6 +280,7 @@ internal static class LiveAudioSourceTests
         live.ChooseLiveAudioSource(LiveAudioSource.Recorder(B));
         await live.WaitForSourceForTestAsync().WaitAsync(Timeout);
         await live.ReconnectSecondaryRecorderForTestAsync();
+        Check(live.MediaPlayStopDescription == "Pause", "Recorder reconnection preserves the running queue action.");
         await live.AddForTestAsync("new-a", serverId: A);
         await live.AddForTestAsync("reconnected-b", serverId: B);
         delayed.Return.SetResult();

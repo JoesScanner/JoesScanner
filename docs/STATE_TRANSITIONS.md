@@ -6,6 +6,11 @@ These diagrams reconstruct the current approved design from the Blueprint and la
 flowchart TD
   Init[Initialize settings, privacy, identity and durable stores] --> Intent{AutoPlay or explicit Play?}
   Intent -->|Yes| Run[Fresh monitoring run and enabled recorder scopes]
+  Run --> QueueControl{Explicit queue pause?}
+  QueueControl -->|Yes| Resume[Show Play and resume on tap]
+  QueueControl -->|No| Pause[Show Pause and pause on tap]
+  Init -->|Stopped| Start[Show Play and start on tap]
+  Start --> Run
   Run --> Stream[Connect and receive or reconcile a gap]
   Stream --> Admit[Deduplicate by recorder, account and recording ID]
   Admit --> Revise[Update canonical record and existing card]
@@ -50,6 +55,8 @@ stateDiagram-v2
 
 | Transition or event | Required outcome |
 | --- | --- |
+| Main Live tap while running, Audio On or Off | Pause the queue and retain the run and connections. |
+| Main Live tap while explicitly paused, Audio On or Off | Resume the retained queue with the saved Audio preference. |
 | Fresh launch or Stop → Play | Create a new monitoring generation. Keep durable identities and History, exclude prior backlog, and reject stale callbacks. |
 | Recorder disconnected → reconnected | Preserve other enabled recorders. Reconcile the authorized gap without duplicating admissions or restarting an explicitly stopped run. |
 | Audible → Audio Off | Keep connections and ingestion. Silently retire pending automatic work in active scopes, including missing audio. Present retained eligible calls. Waiting reflects eligible pending audio, excluding active audio. |

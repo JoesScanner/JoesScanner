@@ -654,13 +654,6 @@ private readonly IPlaybackCoordinator _playbackCoordinator;
         // Blue when audio is enabled, gray when muted.
         public Color AudioButtonBackground => AudioEnabled ? Colors.Blue : Colors.LightGray;
 
-        // Icon for the premium media play/stop button.
-        // Shows play when disconnected, stop when connected.
-        private bool OffersLivePlay => HasManualLivePlayer ? ManualOffersPlay :
-            _monitoring.Current == null || _livePause.IsPaused || ShowPausedPlaybackActions || !AudioEnabled;
-        public string MediaPlayStopIcon => OffersLivePlay ? "mc_play.png" : "mc_pause.png";
-        public string MediaPlayStopDescription => OffersLivePlay ? "Play" : "Pause";
-
         // Base server URL used for all API calls and displayed in the UI.
         public string ServerUrl
         {

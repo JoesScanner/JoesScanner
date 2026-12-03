@@ -30,3 +30,5 @@ The November project conversation also contains an attachment with the Blueprint
 | Playback ownership and platform player | One Live or History lease, one current clip, current request generation and completion outcome | A delayed start, duplicate end or cancellation cannot commit a different clip |
 | Display and per-view reader | Present eligible cards once, retain stable slots and an intentional reading anchor | No audio requests, entitlement changes, journal advancement or connection lifecycle |
 | Favorites store and sync | Permanent user and recorder associations, offline changes and conflict-safe revisions | Local Only permits independent recorder access and device-local Favorites only |
+
+The owner-approved main Live queue control decision in [Playback behavior](PLAYBACK_BEHAVIOR.md#main-live-queue-control) applies to Master Blueprint 1.0. The monitoring lifecycle and explicit queue pause own the toolbar action.

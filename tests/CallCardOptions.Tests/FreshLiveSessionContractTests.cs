@@ -278,7 +278,11 @@ internal static class FreshLiveSessionContractTests
             Handoff.Check(live.VisibleCallIdsForContractTest.SequenceEqual(["active", "review"]),
                 "The existing cards must remain available for review after Stop.");
 
-            audio.Playing = null;
+            audio.Playing = (_, _) =>
+            {
+                Handoff.Check(live.MediaPlayStopIcon == "mc_play.png", "Standalone manual audio must leave the queue control on Play.");
+                return Task.CompletedTask;
+            };
             await live.PressVisibleCardForTestAsync(live.CardForTest("review")).WaitAsync(Watchdog);
             Handoff.Check(audio.Started.SequenceEqual(["active", "review", "active"]) && audio.Completed.SequenceEqual(["review", "active"]),
                 "With Audio On, stopped review must play from the tapped card to the top. Only the new manual attempts complete.");
