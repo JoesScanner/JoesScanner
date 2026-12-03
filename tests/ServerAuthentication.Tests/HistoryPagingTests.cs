@@ -118,7 +118,7 @@ internal static partial class MobileRecoveryTests
             t.TalkgroupLabel == "Dispatch A"), "Live catalog must separate recorder system and target IDs and omit All.");
         var groups = Enumerable.Range(1, 135).Select(i => new HistoryLookupItem
             { Value = $"{i}-County-West", Label = $"Channel {i}" }).ToArray();
-        var grouped = new HistoryLookupData { Talkgroups = groups, TalkgroupGroups =
+        var grouped = new HistoryLookupData { Talkgroups = [.. groups, new() { Value = "-1-", Label = "All Unknown Talkgroups" }], TalkgroupGroups =
             new Dictionary<string, IReadOnlyList<HistoryLookupItem>> { ["(County-West)"] = groups } }.GetFilterCatalog();
         Check(grouped.Length == 135 && grouped[^1].TalkgroupId == "135" && grouped[^1].SystemId == "County-West",
             "Grouped catalogs must preserve hyphenated system IDs and every target without duplicating flattened entries.");

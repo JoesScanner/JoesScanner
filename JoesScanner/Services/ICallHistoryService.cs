@@ -63,7 +63,8 @@ public sealed class HistoryLookupData
         void Add(HistoryLookupItem item, string systemLabel)
         {
             var target = item.Value.Trim();
-            if (target.Length == 0) return; // History's synthetic All option
+            // History includes All and the recorder's aggregate All Unknown Talkgroups search.
+            if (target.Length == 0 || target == "-1-") return;
             string? systemId = null;
             var suffix = "-" + systemLabel;
             var matchesHeading = systemLabel.Length > 0 && target.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
