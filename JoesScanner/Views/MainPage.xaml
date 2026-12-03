@@ -197,7 +197,7 @@
                                    TextColor="White"
                                    HorizontalTextAlignment="Center" />
                             <Label IsVisible="{Binding ShowPausedPlaybackActions}"
-                                   Text="Playback paused. Press Play to continue."
+                                   Text="Audio playback is interrupted."
                                    TextColor="White"
                                    HorizontalTextAlignment="Center" />
                             <HorizontalStackLayout HorizontalOptions="Center" Spacing="8" Margin="0,0,0,4">

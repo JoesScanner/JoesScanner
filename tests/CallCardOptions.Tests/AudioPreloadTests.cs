@@ -121,7 +121,9 @@ internal static class AudioPreloadTests
                 await history.OnPageClosedAsync();
                 break;
             case "Audio Off":
+                AudioCacheTests.Check(live.MediaPlayStopIcon == "mc_pause.png", "Active automatic playback offers queue Pause.");
                 await live.SetAudioForTestAsync(false);
+                AudioCacheTests.Check(live.MediaPlayStopIcon == "mc_pause.png", "Silencing an active clip preserves queue Pause.");
                 await retired.Task.WaitAsync(Timeout);
                 await live.AddForTestAsync("manual", serverId: A);
                 await live.SelectForTestAsync("manual").WaitAsync(Timeout);
