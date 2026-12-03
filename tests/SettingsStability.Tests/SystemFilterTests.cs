@@ -85,6 +85,16 @@ internal static class SystemFilterTests
         Expect(rescue,TrafficFilterState.Normal);
         var stored = new FilterRuleStateRecord { Receiver="rx-z", Site="site-z", Talkgroup="Rescue", Level=FilterLevel.Talkgroup, IsMuted=true };
         AppStateStore.SetString("filter_state_v2::stored-legacy",JsonSerializer.Serialize(new[]{stored}));
+        var oldFavorite = FavoriteTalkgroupIdentity.From(fallback.CardMetadata)!;
+        var numeric = enriched with { CardMetadata = enriched.CardMetadata with { SiteId = "17", Site = "east", Receiver = "rx-a" } };
+        service.EnsureRulesForCall(numeric);
+        var upgraded = FavoriteTalkgroupIdentity.From(numeric.CardMetadata)!;
+        if (service.ResolveFavorite(a, oldFavorite) != upgraded || service.ResolveFavorite(b, oldFavorite) == upgraded)
+            throw new Exception("The unique recorder-scoped Favorite did not follow the numeric IDs.");
+        var collision = Card(a,"4","9","rx-a","east","Mountain","Weather");
+        service.EnsureRulesForCall(collision);
+        if (service.ResolveFavorite(a, oldFavorite) == upgraded || service.ResolveFavorite(a, oldFavorite).System != oldFavorite.System)
+            throw new Exception("A shared system label must retire the tentative Favorite match.");
         var migrated = new FilterService();
         migrated.ConfigureRecorderScopes([(a,first,"stored-legacy")],first);
         migrated.EnsureRulesForCall(rescue);

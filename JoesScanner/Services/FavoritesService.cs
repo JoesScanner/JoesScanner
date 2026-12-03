@@ -9,9 +9,10 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
 
     private sealed record Snapshot(string Owner, FavoritesCollection Collection,
         HashSet<(Guid ServerId, FavoriteTalkgroupIdentity Identity)> Membership,
+        HashSet<(Guid ServerId, FavoriteTalkgroupIdentity Identity)> StoredMembership,
         HashSet<Guid> Enabled, IReadOnlyDictionary<string, string> ServerNames)
     {
-        internal static Snapshot Empty { get; } = new(FavoritesRepository.Device, new([], [], false), [], [],
+        internal static Snapshot Empty { get; } = new(FavoritesRepository.Device, new([], [], false), [], [], [],
             new Dictionary<string, string>());
     }
 
@@ -75,7 +76,34 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
     internal bool Contains(Guid? serverId, FavoriteTalkgroupIdentity? identity)
     {
         var snapshot = Volatile.Read(ref _snapshot);
-        return serverId is { } id && identity != null && snapshot.Enabled.Contains(id) && snapshot.Membership.Contains((id, identity));
+        return serverId is { } id && identity != null && snapshot.Enabled.Contains(id) && (snapshot.Membership.Contains((id, identity)) || snapshot.Membership.Contains((id, _resolve(id, identity))));
+    }
+
+    private Func<Guid, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity> _resolve =
+        static (_, identity) => identity;
+
+    internal void UseIdentityCatalog(Func<Guid, FavoriteTalkgroupIdentity, FavoriteTalkgroupIdentity> resolve)
+    {
+        _resolve = resolve;
+        RefreshIdentityMembership();
+    }
+
+    internal void RefreshIdentityMembership()
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _snapshot);
+            var membership = new HashSet<(Guid, FavoriteTalkgroupIdentity)>(current.StoredMembership);
+            foreach (var (server, identity) in current.StoredMembership)
+                membership.Add((server, _resolve(server, identity)));
+            if (current.Membership.SetEquals(membership)) return;
+            var updated = current with { Membership = membership };
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _snapshot, updated, current), current))
+            {
+                Changed?.Invoke();
+                return;
+            }
+        }
     }
 
     internal bool Contains(CallItem call) => Contains(call.ServerId, FavoriteTalkgroupIdentity.From(call.CardMetadata));
@@ -84,7 +112,8 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
         Volatile.Read(ref _snapshot).Membership;
 
     internal bool IsSaved(CallItem call) => call.ServerId is { } id && FavoriteTalkgroupIdentity.From(call.CardMetadata) is { } identity
-        && Volatile.Read(ref _snapshot).Membership.Contains((id, identity));
+        && (Volatile.Read(ref _snapshot).Membership.Contains((id, identity)) ||
+            Volatile.Read(ref _snapshot).Membership.Contains((id, _resolve(id, identity))));
 
     internal void SetProfiles(IReadOnlyList<SavedScannerConnection> profiles)
     {
@@ -103,7 +132,8 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
         var name = string.IsNullOrWhiteSpace(call.CardMetadata?.Talkgroup) ||
             call.CardMetadata.Talkgroup.Equals("Unknown", StringComparison.OrdinalIgnoreCase)
             ? identity.Talkgroup : call.CardMetadata.Talkgroup;
-        _db.Set(owner, FavoriteValue.Talkgroup(key, identity, name, groupId), deleted: !saved);
+        _db.SetCall(owner, FavoriteValue.Talkgroup(key, identity, name, groupId), saved,
+            value => _resolve(profile.Id, value), FavoriteTalkgroupIdentity.EarlierForms(call.CardMetadata!));
     });
 
     internal void SetValue(string owner, FavoriteValue value, bool deleted = false) =>
@@ -190,6 +220,7 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
             var links = _db.ReadLinks(owner);
             var byServer = collection.Values.Where(value => value.ServerKey != null).ToLookup(value => value.ServerKey);
             var membership = new HashSet<(Guid, FavoriteTalkgroupIdentity)>();
+            var stored = new HashSet<(Guid, FavoriteTalkgroupIdentity)>();
             var names = new Dictionary<string, string>(StringComparer.Ordinal);
             var profiles = _profiles;
             var enabled = profiles.Where(profile => profile.Enabled).Select(profile => profile.Id).ToHashSet();
@@ -201,7 +232,11 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
                 names[key] = profile.Name;
                 foreach (var value in byServer[key])
                     if (value.Identity is { } identity)
+                    {
+                        stored.Add((profile.Id, identity));
                         membership.Add((profile.Id, identity));
+                        membership.Add((profile.Id, _resolve(profile.Id, identity)));
+                    }
             }
 
             var previous = _snapshot;
@@ -210,7 +245,7 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
                 !previous.Collection.Conflicts.SequenceEqual(collection.Conflicts) || !previous.Membership.SetEquals(membership) ||
                 !previous.Enabled.SetEquals(enabled) || !previous.ServerNames.SequenceEqual(names);
             if (changed)
-                Volatile.Write(ref _snapshot, new(owner, collection, membership, enabled, names));
+                Volatile.Write(ref _snapshot, new(owner, collection, membership, stored, enabled, names));
         });
         if (changed)
             Changed?.Invoke();
@@ -400,7 +435,17 @@ public sealed class FavoritesService : IFavoriteTalkgroupMembership
             }
 
             await _client.ReconcileAsync(_db, owner, endpoint, username, password, Apply, linked.Token).ConfigureAwait(false);
-            if (Apply(() => SetNotice(null)))
+            if (Apply(() =>
+            {
+                var links = _db.ReadLinks(owner.Key);
+                var profiles = _profiles.ToLookup(profile => DirectoryKey(profile) ?? links.GetValueOrDefault(profile.Id));
+                _db.ReconcileFirstSaves(owner.Key, (key, identity) =>
+                {
+                    var matches = profiles[key].Take(2).ToArray();
+                    return matches.Length == 1 ? _resolve(matches[0].Id, identity) : null;
+                });
+                SetNotice(null);
+            }))
                 UpdateSnapshot();
         }
         catch (FavoritesAccountRejectedException)

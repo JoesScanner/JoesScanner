@@ -20,6 +20,20 @@ internal sealed record FavoriteTalkgroupIdentity(string System, string Site, str
             ? null : identity;
     }
 
+    internal static IEnumerable<FavoriteTalkgroupIdentity> EarlierForms(CallCardMetadata metadata)
+    {
+        static IEnumerable<string> Forms(string? id, string? label)
+        {
+            yield return Identity(id, label);
+            if (Identity(id, null).Length > 0 && Identity(null, label) is { Length: > 0 } prior)
+                yield return prior;
+        }
+        foreach (var system in Forms(metadata.SystemId, metadata.System))
+            foreach (var site in Forms(metadata.SiteId, metadata.Site))
+                foreach (var group in Forms(metadata.TalkgroupId, metadata.Talkgroup))
+                    yield return new(system, site, Identity(null, metadata.Receiver), group);
+    }
+
     internal static string Identity(string? id, string? label) =>
         Normalize(id) is { Length: > 0 } value ? "id:" + value :
         Normalize(label) is { Length: > 0 } name ? "label:" + name : string.Empty;

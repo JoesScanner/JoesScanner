@@ -33,7 +33,8 @@ internal sealed class FilterService
 
     private sealed record Scope(string Profile, string Archive, string Rules);
     internal readonly record struct Key(string System, string Group);
-    private sealed record Entry(string System, string Group, string SystemLabel, string GroupLabel, string Receiver, string Site);
+    private sealed record Entry(string System, string Group, string SystemLabel, string GroupLabel, string Receiver, string Site,
+        string? FavoriteSiteId = null, string? FavoriteSiteLabel = null);
     private sealed record Saved(FilterRuleStateRecord[] Rules, FilterRuleStateRecord[] Legacy);
     private sealed class Catalog
     {
@@ -42,6 +43,7 @@ internal sealed class FilterService
         public FilterRuleStateRecord[] Legacy = [];
         public Dictionary<Key, TrafficFilterState>? Migrated;
         public Dictionary<(string Parent, string Label), HashSet<string>> Ids { get; } = [];
+        public Dictionary<(string System, string Label), HashSet<string>> SiteIds { get; } = [];
         public Func<CallCardMetadata, bool>? AutomaticFilter;
         public int Unmapped;
         public Dictionary<Key, TrafficFilterState>? ResolvedRules;
@@ -61,6 +63,12 @@ internal sealed class FilterService
             Index("", row.SystemLabel, row.System);
             Index(row.System, row.GroupLabel, row.Group);
             Index(Component(null, row.SystemLabel), row.GroupLabel, row.Group);
+            if (row.FavoriteSiteId is { Length: > 0 } site && row.FavoriteSiteLabel is { Length: > 0 } siteLabel)
+            {
+                if (!SiteIds.TryGetValue((row.System, siteLabel), out var ids))
+                    SiteIds[(row.System, siteLabel)] = ids = [];
+                ids.Add(site);
+            }
             AutomaticFilter = null;
             ResolvedRules = null;
             Migrated = null;
@@ -194,8 +202,25 @@ internal sealed class FilterService
         var system = Component(m.SystemId, m.System);
         var group = Component(m.TalkgroupId, m.Talkgroup);
         if (group.Length == 0) return null;
-        return new(system, group, m.System ?? m.SystemId ?? "", m.Talkgroup ?? m.TalkgroupId ?? "", receiver ?? "", site ?? "");
+        return new(system, group, m.System ?? m.SystemId ?? "", m.Talkgroup ?? m.TalkgroupId ?? "", receiver ?? "", site ?? "",
+            string.IsNullOrWhiteSpace(m.SiteId) ? null : Component(m.SiteId, null),
+            string.IsNullOrWhiteSpace(m.Site) ? null : Component(null, m.Site));
     }
+    internal FavoriteTalkgroupIdentity ResolveFavorite(Guid recorder, FavoriteTalkgroupIdentity identity)
+    {
+        lock (_gate)
+        {
+            if (!_recorders.TryGetValue(recorder, out var scope) || identity.System.Length == 0)
+                return identity;
+            var catalog = Get(scope);
+            var key = catalog.Resolve(new(identity.System, identity.Talkgroup));
+            var site = identity.Site;
+            if (catalog.SiteIds.TryGetValue((key.System, site), out var matches) && matches.Count == 1)
+                site = matches.First();
+            return identity with { System = key.System, Talkgroup = key.Group, Site = site };
+        }
+    }
+
     public void EnsureRulesForCall(CallItem call, string? expectedDiscoveryKey = null)
     {
         if (Row(call.CardMetadata, call.ReceiverName, call.SystemName) is not { } row) return;

@@ -71,6 +71,63 @@ internal static class FavoritesTests
         view.SetServers([north.Id]);
         Check(!favorites.Contains(southCall) && view.Favorites.SequenceEqual([northCall]) && favorites.Collection.Values.Length == 2,
             "Disabled recorders must retain their Favorites and leave the active projection.");
+        var archived = northCall.CardMetadata! with { TalkgroupId = null };
+        northCall.CardMetadata = archived;
+        favorites.SetCall(owner, northCall, true);
+        var legacy = favorites.Collection.Values.Single(v => v.Identity == FavoriteTalkgroupIdentity.From(archived));
+        favorites.SetValue(owner, legacy with { Label = "My label", GroupId = group.Id });
+        northCall.CardMetadata = archived with { TalkgroupId = "99" };
+        var numeric = FavoriteTalkgroupIdentity.From(northCall.CardMetadata)!;
+        favorites.UseIdentityCatalog((server, id) => server == north.Id && id == legacy.Identity ? numeric : id);
+        Check(favorites.IsSaved(northCall) && favorites.Contains(northCall) && favorites.LiveAudioMembership.Contains((north.Id, numeric)),
+            "New numeric metadata must reach the card, Favorites view and audio membership.");
+        favorites.SetCall(owner, northCall, true);
+        Check(db.Read(owner).Values.Single(v => v.Id == legacy.Id) == (legacy with { Label = "My label", GroupId = group.Id }) &&
+            !db.Read(owner).Values.Any(v => v.Identity == numeric), "Repeat save changed the original row or created a duplicate.");
+        favorites.SetCall(owner, northCall, false);
+        Check(!favorites.IsSaved(northCall) && !db.Read(owner).Values.Any(v => v.Id == legacy.Id),
+            "The enriched call must remove the original Favorite.");
+        // A released client may receive only the hash for a remote deletion.
+        // Looking at an enriched card must never enqueue a resurrection. An explicit
+        // re-save reuses that hash and the last server revision.
+        const string retiredOwner = "https://fixture.invalid/sync|95";
+        var tombstone = new FavoriteRecord(8, "deleted-by-another-device", new(legacy.Id), true);
+        db.Apply(retiredOwner, new(95, [], [tombstone], null));
+        var requested = FavoriteValue.Talkgroup(legacy.ServerKey!, numeric, "Dispatch");
+        FavoriteTalkgroupIdentity Resolve(FavoriteTalkgroupIdentity id) => id == legacy.Identity ? numeric : id;
+        var forms = FavoriteTalkgroupIdentity.EarlierForms(northCall.CardMetadata!);
+        Check(db.Read(retiredOwner).Values.Length == 0 && db.Prepare(retiredOwner, 5).Length == 0,
+            "Receiving an ID-only tombstone created a Favorite.");
+        db.SetCall(retiredOwner, requested, true, Resolve, forms);
+        var readded = db.Prepare(retiredOwner, 5).Single();
+        Check(readded.ExpectedRevision == 8 && readded.Value.Id == legacy.Id && !readded.Deleted,
+            "An explicit re-save must use the original tombstone and revision.");
+
+        // Two offline devices can submit different keys before either reads the other.
+        var firstCall = northCall.CardMetadata! with { SystemId = "21", SiteId = "15" };
+        var rich = FavoriteTalkgroupIdentity.From(firstCall)!;
+        var old = rich with { Talkgroup = "label:DISPATCH" };
+        var original = FavoriteValue.Talkgroup("d:981", old, "Dispatch", group.Id);
+        var first = FavoriteValue.Talkgroup("d:981", rich, "Dispatch", group.Id);
+        const string concurrentOwner = "https://fixture.invalid/sync|96";
+        db.SetCall(concurrentOwner, first, true, identity => identity, [rich, old]);
+        var sent = db.Prepare(concurrentOwner, 5).Single();
+        db.Apply(concurrentOwner, new(96,
+            [new(first.Id, sent.MutationId, true, new(1, sent.MutationId, first, false))],
+            [new(4, "old-save", original, false)], null));
+        db.ReconcileFirstSaves(concurrentOwner, (_, id) => id);
+        Check(db.Prepare(concurrentOwner, 5).Length == 0, "An ambiguous label cannot retire either Favorite.");
+        db.ReconcileFirstSaves(concurrentOwner, (key, id) => key == "d:981" && id == old ? rich : id);
+        var retirement = db.Prepare(concurrentOwner, 5).Single();
+        Check(retirement.Deleted && retirement.Value == first && retirement.ExpectedRevision == 1 &&
+            db.Read(concurrentOwner).Values.Single() == original,
+            "Only the local untouched duplicate can be retired at its exact revision.");
+        var edited = first with { Label = "Another device's edit" };
+        db.Apply(concurrentOwner, new(96,
+            [new(first.Id, retirement.MutationId, false, new(2, "newer-edit", edited, false))], [], null));
+        db.ReconcileFirstSaves(concurrentOwner, (_, id) => id == old ? rich : id);
+        Check(db.Read(concurrentOwner).Values.Contains(edited) && db.Read(concurrentOwner).Conflicts.Length == 1 &&
+            db.Prepare(concurrentOwner, 5).Length == 0, "Reconciliation must preserve racing edits and stop on conflict.");
         view.Detach();
         return Task.CompletedTask;
     }
