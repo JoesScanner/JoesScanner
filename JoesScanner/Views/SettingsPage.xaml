@@ -464,7 +464,11 @@
                     <controls:FilterRowsView.ItemTemplate>
                         <DataTemplate x:DataType="models:FilterRule">
                             <Grid ColumnDefinitions="*,54,62" ColumnSpacing="6">
-                                <Grid IsClippedToBounds="True">
+                                <Grid IsClippedToBounds="True" BackgroundColor="Transparent">
+                                    <Grid.GestureRecognizers>
+                                        <PointerGestureRecognizer PointerPressed="OnFilterLabelPressed" PointerMoved="OnFilterLabelMoved"
+                                            PointerReleased="OnFilterLabelReleased" PointerExited="OnFilterLabelReleased" />
+                                    </Grid.GestureRecognizers>
                                     <HorizontalStackLayout Spacing="0"
                                         TranslationX="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=FilterTextHorizontalTranslation, x:DataType=vm:SettingsViewModel}">
                                         <Label Text="{Binding DisplayKey}" Style="{StaticResource FilterRowLabelStyle}"

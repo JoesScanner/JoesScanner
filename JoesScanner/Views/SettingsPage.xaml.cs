@@ -263,6 +263,44 @@ namespace JoesScanner.Views
     }
 }
 
+        private object? _draggedFilterLabel;
+        private Point _filterDragStart;
+        private double _filterDragOffset;
+
+        private void OnFilterLabelPressed(object? sender, PointerEventArgs e)
+        {
+            if (BindingContext is SettingsViewModel settings && e.GetPosition(this) is Point start)
+            {
+                _draggedFilterLabel = sender;
+                _filterDragStart = start;
+                _filterDragOffset = settings.FilterTextHorizontalOffset;
+            }
+        }
+
+        private void OnFilterLabelMoved(object? sender, PointerEventArgs e)
+        {
+            if (_draggedFilterLabel == null || sender != _draggedFilterLabel ||
+                BindingContext is not SettingsViewModel settings || e.GetPosition(this) is not Point current)
+                return;
+
+            var dx = current.X - _filterDragStart.X;
+            var dy = current.Y - _filterDragStart.Y;
+            if (Math.Max(Math.Abs(dx), Math.Abs(dy)) < 4)
+                return;
+            if (Math.Abs(dx) < Math.Abs(dy))
+            {
+                _draggedFilterLabel = null;
+                return;
+            }
+            settings.FilterTextHorizontalOffset = Math.Clamp(_filterDragOffset - dx, 0, 400);
+        }
+
+        private void OnFilterLabelReleased(object? sender, PointerEventArgs e)
+        {
+            if (sender == _draggedFilterLabel)
+                _draggedFilterLabel = null;
+        }
+
         private void OnMuteFilterClicked(object? sender, EventArgs e)
         {
             if (BindingContext is not SettingsViewModel vm)
