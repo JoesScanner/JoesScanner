@@ -74,6 +74,7 @@ namespace JoesScanner.Services
     internal static class AppLog
     {
         internal static List<string> Entries { get; } = [];
+        internal static void Basic(string message) => Entries.Add(message);
         internal static void Add(string message) => Entries.Add(message);
     }
 }

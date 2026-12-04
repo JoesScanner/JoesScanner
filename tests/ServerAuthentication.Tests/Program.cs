@@ -24,6 +24,18 @@ var cases = new (string Name, Func<Task> Run)[]
     ("Only Red outages and setup failures alert, once per independent connection episode", MonitoringDeviceTests.RedFailureEpisodes),
     ("Notification permission and Local Only fence delivery without blocking independent recorders", MonitoringDeviceTests.PermissionAndPrivacy),
     ("Overnight display restores power and brightness on unplug, background, Stop, and disable", MonitoringDeviceTests.DisplayTransitions),
+    ("Fresh setup selects the available managed Joe entry without writing a connection", () =>
+    {
+        var joe = new ServerDirectoryEntry { IsOfficial = true, Url = HostedServerRules.DefaultServerUrl };
+        var custom = new ServerDirectoryEntry { IsCustom = true };
+        ServerDirectoryEntry[] entries = [custom, joe];
+        if (ServerDirectoryEntry.InitialSetupChoice(entries, 0, false) != joe ||
+            ServerDirectoryEntry.InitialSetupChoice(entries, 1, false) != null ||
+            ServerDirectoryEntry.InitialSetupChoice(entries, 0, true) != null ||
+            ServerDirectoryEntry.InitialSetupChoice([custom], 0, false) != null)
+            throw new InvalidOperationException("Unexpected initial server selection.");
+        return Task.CompletedTask;
+    }),
     ("Built-in and directory requests use only endpoint-issued credentials", HostedSelection),
     ("Missing session, inactive subscription, or empty issuance blocks requests", MissingCredentials),
     ("A denied POST refreshes and replays the same body once", RotatedCredentials),

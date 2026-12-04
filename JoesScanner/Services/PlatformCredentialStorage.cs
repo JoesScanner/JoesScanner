@@ -108,6 +108,13 @@ internal sealed class PlatformCredentialStorage : IProtectedCredentialStorage
     private static CredentialStorageException KeychainFailure(string operation, SecStatusCode status, string? reason = null)
     {
         var detail = reason == null ? "" : $"; {reason}";
+#if MACCATALYST
+        if ((int)status == -34018)
+        {
+            AppLog.Basic(FormattableString.Invariant($"Keychain {operation} failed (status {status} [{(int)status}])."));
+            return CredentialStorageException.MissingMacKeychainEntitlement();
+        }
+#endif
         AppLog.Add(FormattableString.Invariant($"Keychain {operation} failed (status {status} [{(int)status}]{detail})."));
         return new CredentialStorageException();
     }

@@ -901,6 +901,8 @@ private void CollapseAllCards()
     CollapseSection(FiltersBodyLayout, FiltersChevronLabel);
     CollapseSection(AudioFiltersBodyLayout, AudioFiltersChevronLabel);
     CollapseSection(AudioBodyLayout, AudioChevronLabel);
+    CollapseSection(NotificationsBody, NotificationsChevron);
+    CollapseSection(OvernightBody, OvernightChevron);
     CollapseSection(AddressDetectionBodyLayout, AddressDetectionChevronLabel);
     CollapseSection(BluetoothBodyLayout, BluetoothChevronLabel);
     CollapseSection(ThemeBodyLayout, ThemeChevronLabel);

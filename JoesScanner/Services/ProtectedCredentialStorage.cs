@@ -11,8 +11,19 @@ internal interface IProtectedCredentialStorage
     void Remove(string key);
 }
 
-internal sealed class CredentialStorageException() : InvalidOperationException(
-    "Protected credential storage is unavailable. Unlock this device and try again. If credentials were lost after a restore, enter them again in Settings.");
+internal sealed class CredentialStorageException : InvalidOperationException
+{
+#if MACCATALYST
+    internal CredentialStorageException() : base("JoesScanner could not verify the saved credentials in Keychain. Retry Validate in your signed-in Mac session. If this continues, contact support with the app version and time of the attempt.") { }
+#else
+    internal CredentialStorageException() : base("Protected credential storage is unavailable. Unlock this device and try again. If credentials were lost after a restore, enter them again in Settings.") { }
+#endif
+
+    private CredentialStorageException(string message) : base(message) { }
+
+    internal static CredentialStorageException MissingMacKeychainEntitlement() => new(
+        "This Mac build is missing authorization to use the Keychain (-34018). Install a JoesScanner build signed for this app’s Keychain access group, then validate again.");
+}
 
 internal sealed class ProtectedCredentials(IProtectedCredentialStorage storage)
 {
@@ -43,6 +54,7 @@ internal sealed class ProtectedCredentials(IProtectedCredentialStorage storage)
     internal string? Read(string key)
     {
         try { return storage.Read(key); }
+        catch (CredentialStorageException) { throw; }
         catch (Exception) { throw new CredentialStorageException(); }
     }
 
@@ -54,6 +66,7 @@ internal sealed class ProtectedCredentials(IProtectedCredentialStorage storage)
             if (storage.Read(key) == value)
                 return;
         }
+        catch (CredentialStorageException) { throw; }
         catch (Exception)
         {
             // Platform error messages may contain credential values.
@@ -69,6 +82,7 @@ internal sealed class ProtectedCredentials(IProtectedCredentialStorage storage)
             if (storage.Read(key) == null)
                 return;
         }
+        catch (CredentialStorageException) { throw; }
         catch (Exception) { }
         throw new CredentialStorageException();
     }

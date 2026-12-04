@@ -114,8 +114,13 @@ static void CheckFailure(Action action, string expectedLog)
     }
     catch (CredentialStorageException ex)
     {
-        Check(ex.Message == new CredentialStorageException().Message && ex.InnerException == null,
-              "The public exception must stay generic.");
+        var expectedMessage = new CredentialStorageException().Message;
+#if MACCATALYST
+        if (expectedLog.Contains("[-34018]", StringComparison.Ordinal))
+            expectedMessage = CredentialStorageException.MissingMacKeychainEntitlement().Message;
+#endif
+        Check(ex.Message == expectedMessage && ex.InnerException == null,
+              "Only approved credential-safe recovery guidance may reach the user.");
         Check(AppLog.Entries.SequenceEqual([expectedLog]), "Expected one diagnostic containing only the operation and status.");
     }
 }

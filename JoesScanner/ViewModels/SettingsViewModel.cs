@@ -2485,8 +2485,10 @@ _addressDetectionEnabled = _settings.AddressDetectionEnabled;
         internal void OpenNewScannerConnection()
         {
             BeginScannerEditor(null);
-            ApplySelectedDirectoryServer(CustomServerDirectoryEntry, syncServerUrl: false);
-            ServerUrl = string.Empty;
+            var initial = ServerDirectoryEntry.InitialSetupChoice(_directoryServers, ScannerConnections.Count,
+                _settings.LocalOnlyMode) ?? CustomServerDirectoryEntry;
+            ApplySelectedDirectoryServer(initial, syncServerUrl: false);
+            ServerUrl = initial.Url;
             BasicAuthUsername = string.Empty;
             BasicAuthPassword = string.Empty;
         }
@@ -3088,7 +3090,6 @@ _addressDetectionEnabled = _settings.AddressDetectionEnabled;
             try
             {
                 var current = (ServerUrl ?? string.Empty).Trim().TrimEnd('/');
-                var defaultUrl = DefaultServerUrl.Trim().TrimEnd('/');
 
                 ServerDirectoryEntry? match;
 
@@ -3099,8 +3100,7 @@ _addressDetectionEnabled = _settings.AddressDetectionEnabled;
                 }
                 else if (string.IsNullOrWhiteSpace(current))
                 {
-                    match = _directoryServers.FirstOrDefault(s =>
-                        string.Equals((s.Url ?? string.Empty).Trim().TrimEnd('/'), defaultUrl, StringComparison.OrdinalIgnoreCase));
+                    match = ServerDirectoryEntry.InitialSetupChoice(_directoryServers, ScannerConnections.Count, _settings.LocalOnlyMode);
                 }
                 else
                 {

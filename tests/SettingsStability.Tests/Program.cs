@@ -19,6 +19,13 @@ static void FilterRowPresentation()
     var page = XDocument.Load(xaml);
     XNamespace maui = "http://schemas.microsoft.com/dotnet/2021/maui";
     XNamespace controls = "clr-namespace:JoesScanner.Views.Controls";
+    XNamespace names = "http://schemas.microsoft.com/winfx/2009/xaml";
+    foreach (var name in new[] { "NotificationsChevron", "OvernightChevron", "AudioChevronLabel", "AddressDetectionChevronLabel", "BluetoothChevronLabel" })
+    {
+        var arrow = page.Descendants(maui + "Label").Single(e => (string?)e.Attribute(names + "Name") == name);
+        Check((string?)arrow.Attribute("Text") == "\u25B6" && (string?)arrow.Attribute("Style") == "{StaticResource SettingsCardChevronStyle}",
+            $"Collapsed {name} must use the established Settings card arrow.");
+    }
     var list = page.Descendants(controls + "FilterRowsView").Single(x => (string?)x.Attribute("ItemsSource") == "{Binding FilterRules}");
     Check(list.Ancestors(maui + "ScrollView").Count() == 1 && list.Attribute("HeightRequest") == null,
         "The Settings page owns vertical scrolling and the filter list has no viewport height limit.");

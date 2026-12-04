@@ -68,3 +68,19 @@ stateDiagram-v2
 | Render, trim or scroll | Cap each retained Live display at 500. Keep durable progression independent of eviction. A user reading older calls retains the anchor and gets New Calls. A following reader sees the newest presented card. |
 | Enter History, route interruption or explicit Stop | Transfer or retire the proper owner. Preserve authorized monitoring through History and interruptions. Stop retires monitoring, pending transport and playback callbacks. |
 | Favorite edit, merge or sign-out | Preserve membership, labels, revisions, deletions and account scope. Sync only when authorized. Changes in Favorites membership apply to the proper view without reordering an existing card. |
+
+### Initial server editor selection (Master Blueprint 1.0)
+
+```mermaid
+flowchart TD
+    A[Open server editor] --> B{Editing existing connection?}
+    B -->|Yes| C[Keep saved endpoint and managed or custom identity]
+    B -->|No| D{No configured connections and Local Only off?}
+    D -->|No| E[Existing custom add workflow]
+    D -->|Yes| F{Official managed endpoint available?}
+    F -->|Yes| G[Select existing Joe's Scanner entry]
+    F -->|No| E
+    G --> H[Existing validation and save workflow]
+    E --> H
+    C --> H
+```

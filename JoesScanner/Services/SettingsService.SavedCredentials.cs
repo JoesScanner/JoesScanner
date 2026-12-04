@@ -111,9 +111,9 @@ public sealed partial class SettingsService
         Volatile.Write(ref _savedCredentialWarning, null);
     }
 
-    private void ReportCredentialError()
+    private void ReportCredentialError(CredentialStorageException? error)
     {
-        Volatile.Write(ref _savedCredentialWarning, new CredentialStorageException().Message);
+        Volatile.Write(ref _savedCredentialWarning, (error ?? new CredentialStorageException()).Message);
     }
 
     private ProtectedCredentials.Pair? GetSelectedCredentials()
@@ -144,9 +144,9 @@ public sealed partial class SettingsService
                 password = pair.Password;
                 return true;
             }
-            catch (CredentialStorageException)
+            catch (CredentialStorageException ex)
             {
-                ReportCredentialError();
+                ReportCredentialError(ex);
                 throw;
             }
         }
@@ -190,9 +190,9 @@ public sealed partial class SettingsService
                 if (isAccount)
                     RetireAccountIdentity();
             }
-            catch (CredentialStorageException)
+            catch (CredentialStorageException ex)
             {
-                ReportCredentialError();
+                ReportCredentialError(ex);
                 throw;
             }
         }
@@ -217,9 +217,9 @@ public sealed partial class SettingsService
                 password = pair.Password;
                 return true;
             }
-            catch (CredentialStorageException)
+            catch (CredentialStorageException ex)
             {
-                ReportCredentialError();
+                ReportCredentialError(ex);
                 throw;
             }
         }
@@ -242,9 +242,9 @@ public sealed partial class SettingsService
                     SaveCredential(scope, encoded);
                 }
             }
-            catch (CredentialStorageException)
+            catch (CredentialStorageException ex)
             {
-                ReportCredentialError();
+                ReportCredentialError(ex);
                 throw;
             }
         }
@@ -262,9 +262,9 @@ public sealed partial class SettingsService
                     TryMigrateLegacyCredentials();
                     return ReadCredential(What3WordsScope) ?? string.Empty;
                 }
-                catch (CredentialStorageException)
+                catch (CredentialStorageException ex)
                 {
-                    ReportCredentialError();
+                    ReportCredentialError(ex);
                     return string.Empty;
                 }
             }
@@ -281,9 +281,9 @@ public sealed partial class SettingsService
                     if (_unverifiedCredentialWrites.Contains(CredentialKey(What3WordsScope)) || ReadCredential(What3WordsScope) != cleaned)
                         SaveCredential(What3WordsScope, cleaned);
                 }
-                catch (CredentialStorageException)
+                catch (CredentialStorageException ex)
                 {
-                    ReportCredentialError();
+                    ReportCredentialError(ex);
                     throw;
                 }
             }
@@ -312,7 +312,7 @@ public sealed partial class SettingsService
         catch (Exception ex) when (ex is CredentialStorageException or SqliteException)
         {
             _nextCredentialMigrationAttempt = Environment.TickCount64 + 10_000;
-            ReportCredentialError();
+            ReportCredentialError(ex as CredentialStorageException);
         }
     }
 

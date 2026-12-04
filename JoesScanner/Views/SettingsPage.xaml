@@ -988,7 +988,7 @@
                                     <TapGestureRecognizer Tapped="OnNotificationsHeaderTapped" />
                                 </Grid.GestureRecognizers>
                                 <Label Text="Notifications" Style="{StaticResource SettingsCardTitleStyle}" />
-                                <Label x:Name="NotificationsChevron" Text="▾" Grid.Column="1"
+                                <Label x:Name="NotificationsChevron" Text="▶" Grid.Column="1"
                                        Style="{StaticResource SettingsCardChevronStyle}" />
                             </Grid>
                             <VerticalStackLayout x:Name="NotificationsBody" IsVisible="False" Spacing="8">
@@ -1050,7 +1050,7 @@
                                     <TapGestureRecognizer Tapped="OnOvernightHeaderTapped" />
                                 </Grid.GestureRecognizers>
                                 <Label Text="Overnight monitoring" Style="{StaticResource SettingsCardTitleStyle}" />
-                                <Label x:Name="OvernightChevron" Text="▾" Grid.Column="1"
+                                <Label x:Name="OvernightChevron" Text="▶" Grid.Column="1"
                                        Style="{StaticResource SettingsCardChevronStyle}" />
                             </Grid>
                             <VerticalStackLayout x:Name="OvernightBody" IsVisible="False" Spacing="8">

@@ -46,6 +46,13 @@ namespace JoesScanner.Models
 
 
 
+        internal static ServerDirectoryEntry? InitialSetupChoice(IEnumerable<ServerDirectoryEntry> entries,
+            int configuredCount, bool localOnly) =>
+            configuredCount == 0 && !localOnly
+                ? entries.FirstOrDefault(entry => entry.IsOfficial && !entry.IsCustom &&
+                    string.Equals(NormalizeUrl(entry.Url), JoesScanner.Helpers.HostedServerRules.DefaultServerUrl, StringComparison.OrdinalIgnoreCase))
+                : null;
+
         private static string NormalizeUrl(string? value)
         {
             return (value ?? string.Empty).Trim().TrimEnd('/');

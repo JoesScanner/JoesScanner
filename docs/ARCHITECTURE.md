@@ -36,3 +36,11 @@ The owner-approved Settings layout shows the original talkgroup label, including
 | Favorites store and sync | Permanent user and recorder associations, offline changes and conflict-safe revisions | Local Only permits independent recorder access and device-local Favorites only |
 
 The owner-approved main Live queue control decision in [Playback behavior](PLAYBACK_BEHAVIOR.md#main-live-queue-control) applies to Master Blueprint 1.0. The monitoring lifecycle and explicit queue pause own the toolbar action.
+
+For native Mac authentication, keep the Keychain service, account mapping and item accessibility stable across updates. A missing-entitlement status requires a build authorized for the original access group. Diagnostics may identify the Keychain operation and numeric status. Credentials and item contents must stay out of logs.
+
+## Settings cards and first server setup
+
+All Settings card headers use the established right triangle when collapsed and down triangle when expanded, with SettingsCardChevronStyle. This includes Notifications and Overnight monitoring.
+
+The Master Blueprint 1.0 server initialization requirement is to preselect the existing official Joe’s Scanner managed directory entry for a new or unconfigured installation. This selection is an editor default. Validation, explicit save, authorization, subscription and connection enablement retain their existing behavior. Local Only uses custom setup. Opening Settings during an upgrade preserves configured endpoints, ordering, enablement and user preferences. Use the published directory selection, including its existing built-in fallback and suspension rules.
