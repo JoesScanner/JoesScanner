@@ -137,6 +137,9 @@
   </ItemGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)'=='net11.0-maccatalyst'">
+    <EnableCodeSigning>true</EnableCodeSigning>
+    <CodesignRequireProvisioningProfile>true</CodesignRequireProvisioningProfile>
+    <CodesignEntitlements>Platforms\MacCatalyst\Entitlements.plist</CodesignEntitlements>
     <MtouchPlist>Platforms\MacCatalyst\Info.plist</MtouchPlist>
   </PropertyGroup>
 
