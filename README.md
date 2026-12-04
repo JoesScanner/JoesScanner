@@ -165,3 +165,5 @@ https://www.joesscanner.com
 
 Commercial licensing and technical support:  
 support@joesscanner.com
+
+For the Windows, Android, iOS and macOS release gates, see the [store release checklist](docs/STORE_RELEASE_CHECKLIST.md).
