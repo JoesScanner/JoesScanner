@@ -1,0 +1,80 @@
+.js-directory {
+  --jd-rule: var(--js-line, #cbd4d9);
+  --jd-action: var(--js-action, #165a82);
+  --jd-text: var(--js-ink, #142c40);
+  --jd-muted: var(--js-muted, #506475);
+  color: var(--jd-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.js-directory *, .js-directory *::before { box-sizing: border-box; }
+.js-directory [hidden] { display: none !important; }
+.js-directory .jd-nav { display:flex; flex-wrap:wrap; gap:4px 12px; border-bottom:1px solid var(--jd-rule); margin-bottom:24px; }
+.js-directory .jd-nav a { display:inline-flex; align-items:center; min-height:46px; padding:6px 12px; text-decoration:none; border-bottom:3px solid transparent; color:var(--jd-muted); font-weight:700; }
+.js-directory .jd-nav a[aria-current=page] { color:var(--jd-text); border-color:var(--jd-action); }
+.js-directory a { color:var(--jd-action); text-underline-offset:.18em; }
+.js-directory h2 { font-size:clamp(1.5rem,3vw,2.125rem); line-height:1.2; margin:0 0 18px; }
+.js-directory h3 { font-size:1.2rem; line-height:1.35; margin:0 0 8px; }
+.js-directory .jd-search { display:flex; align-items:end; gap:10px; max-width:46rem; margin:0 0 16px; }
+.js-directory .jd-search label { flex:1; }
+.js-directory label { display:block; font-weight:650; min-width:0; }
+.js-directory input:not([type=checkbox],[type=hidden]),.js-directory textarea,.js-directory select {
+  display:block; width:100%; padding:8px 12px; margin-top:4px; min-height:44px; border:1px solid #718391;
+  border-radius:5px; background:white; color:var(--jd-text); font:inherit; font-weight:400;
+}
+.js-directory textarea { resize:vertical; }
+.js-directory label:has(> input[type=checkbox]) { display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; }
+.js-directory label > input[type=checkbox] { order:-1; flex-shrink:0; }
+.js-directory button { min-height:44px; padding:8px 18px; border:0; border-radius:5px; background:var(--jd-action); color:white; font:inherit; font-weight:700; cursor:pointer; }
+.js-directory .jd-count,.js-directory .jd-session { font-size:.95rem; color:var(--jd-muted); }
+.js-directory .jd-cards { padding:0; list-style:none; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:16px; }
+.js-directory .jd-cards li,.js-directory .jd-owner-card,.js-directory .jd-access,.js-directory fieldset {
+  min-width:0; padding:clamp(16px,2.5vw,26px); border:1px solid var(--jd-rule); border-radius:9px; background:var(--js-surface,white);
+}
+.js-directory .jd-cards li { display:flex; flex-direction:column; align-items:start; }
+.js-directory .jd-cards li h3,.js-directory .jd-owner-card h3 { margin:0 0 8px; }
+.js-directory .jd-cards li p { margin:0 0 12px; }
+.js-directory .jd-cards .jd-actions { margin-top:auto; }
+.js-directory .jd-coverage { font-size:.95rem; color:var(--jd-muted); }
+.js-directory .jd-actions { display:flex; align-items:center; flex-wrap:wrap; gap:4px 18px; }
+.js-directory .jd-actions a { display:inline-flex; align-items:center; min-height:44px; font-weight:700; }
+.js-directory .jd-owner-card { margin-bottom:14px; }
+.js-directory .jd-state { color:var(--jd-action); font-weight:650; }
+.js-directory .jd-empty { background:var(--js-page,#f6f7f5); padding:18px; border-left:3px solid var(--jd-rule); }
+.js-directory .jd-access,.js-directory form:not(.jd-search) { max-width:47rem; }
+.js-directory form > label { margin-bottom:14px; }
+.js-directory fieldset { margin:20px 0; }
+.js-directory legend { font-weight:750; padding:0 6px; font-size:1.1rem; }
+.js-directory fieldset p { margin:0 0 16px; }
+.js-directory fieldset p:last-child { margin-bottom:0; }
+.js-directory small { display:block; color:var(--jd-muted); margin-top:5px; line-height:1.5; }
+.js-directory summary { cursor:pointer; padding:9px 0; min-height:44px; font-weight:700; }
+.js-directory dl { margin:10px 0 18px; }
+.js-directory dt { font-weight:700; }
+.js-directory dd { margin:0 0 8px; }
+.js-directory [role=alert] { border-left:4px solid #984522; background:#fff4e9; padding:16px; }
+.js-directory :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible { outline:3px solid #145a86; outline-offset:3px; box-shadow:0 0 0 3px white; }
+.jd-correction { font-family:var(--wp--preset--font-family--manrope, system-ui), sans-serif; line-height:1.5; background:#f6f7f5; margin:0; }
+.jd-correction main { max-width:50rem; margin:auto; padding:clamp(16px,4vw,42px); }
+@media (max-width:580px) {
+  .js-directory .jd-nav { gap:0; }
+  .js-directory .jd-nav a { padding-inline:6px; font-size:.92rem; }
+  .js-directory .jd-search { display:grid; }
+  .js-directory form button { width:100%; }
+}
+
+.js-directory .jd-owner-card { padding:16px 20px; margin-bottom:10px; }
+.js-directory .jd-state,.js-directory .jd-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+.js-directory .jd-state { margin:4px 0 10px; font-size:.88rem; }
+.jd-state span { background:#edf3f7; color:#183b52; border-radius:4px; padding:2px 8px; }
+.jd-state span + span { background:#f4eee6; color:#563b21; }
+.js-directory .jd-controls details,.js-directory .jd-controls form,.js-directory .jd-revision { margin:0; }
+.js-directory .jd-controls details[open] { width:100%; }
+.js-directory .jd-primary { display:inline-flex; align-items:center; min-height:44px; padding:6px 16px; background:var(--jd-action); color:white; font-weight:700; border-radius:5px; text-decoration:none; }
+.js-directory .jd-remove > summary { color:#803932; text-decoration:underline; text-underline-offset:.18em; font-weight:550; }
+.js-directory .jd-remove button { color:white; border:1px solid #842d27; background:#842d27; }
+.js-directory .jd-remove button:hover { background:#64211d; }
+.js-directory [data-jd-agreement] p { font-size:1rem; line-height:1.65; max-width:67ch; margin:0 0 .8rem; }
+.jd-correction-head { background:var(--wp--preset--color--navy,#102b42); color:white; border-bottom:4px solid #ffaf67; }
+.jd-correction-head div { max-width:50rem; margin:auto; display:flex; align-items:center; flex-wrap:wrap; gap:8px 24px; padding:16px clamp(16px,4vw,42px); box-sizing:border-box; }
+.jd-correction-head strong { font-size:1.35rem; }

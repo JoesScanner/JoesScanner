@@ -1541,6 +1541,9 @@ function joes_scanner_auth_options_page() {
             $msg = 'Backup deleted.';
         } elseif ( $notice === 'backup_restored' ) {
             $msg = 'Backup restored.';
+        } elseif ( $notice === 'backup_schedule_failed' ) {
+            $msg = 'Schedule could not be saved. Retry after any active backup finishes.';
+            $type = 'error';
         } elseif ( $notice === 'backup_create_failed' ) {
             $msg = 'Backup create failed.';
             $type = 'error';
@@ -2124,12 +2127,16 @@ function joes_scanner_auth_ensure_backup_dir() {
 
     $index = trailingslashit( $dir ) . 'index.html';
     if ( ! file_exists( $index ) ) {
-        @file_put_contents( $index, '' );
+        if ( false === @file_put_contents( $index, '' ) ) {
+            return new WP_Error( 'backup_dir', 'Cannot protect the backup directory.' );
+        }
     }
 
     $htaccess = trailingslashit( $dir ) . '.htaccess';
     if ( ! file_exists( $htaccess ) ) {
-        @file_put_contents( $htaccess, "Deny from all\n" );
+        if ( 14 !== @file_put_contents( $htaccess, "Deny from all\n" ) ) {
+            return new WP_Error( 'backup_dir', 'Cannot protect the backup directory.' );
+        }
     }
 
     return $dir;
@@ -2165,250 +2172,6 @@ function joes_scanner_auth_list_backup_files() {
     );
 
     return $out;
-}
-
-function joes_scanner_auth_sql_quote_value( $value ) {
-    if ( is_null( $value ) ) {
-        return 'NULL';
-    }
-
-    if ( is_bool( $value ) ) {
-        return $value ? '1' : '0';
-    }
-
-    if ( is_int( $value ) || is_float( $value ) ) {
-        return (string) $value;
-    }
-
-    $s = (string) $value;
-
-    // Escape for MySQL.
-    $s = str_replace( "\\", "\\\\", $s );
-    $s = str_replace( "'", "\\'", $s );
-    $s = str_replace( "\0", "\\0", $s );
-    $s = str_replace( "\n", "\\n", $s );
-    $s = str_replace( "\r", "\\r", $s );
-    $s = str_replace( "\x1a", "\\Z", $s );
-
-    return "'" . $s . "'";
-}
-
-function joes_scanner_auth_build_backup_sql() {
-    global $wpdb;
-
-    $tables = joes_scanner_auth_backup_table_names();
-
-    $out = '';
-    $out .= "# Joe's Scanner Auth API database backup\n";
-    $out .= '# Created UTC: ' . gmdate( 'Y-m-d H:i:s' ) . "\n";
-    $out .= '# Site: ' . ( function_exists( 'site_url' ) ? site_url() : '' ) . "\n";
-    $out .= '# Plugin version: ' . JOES_SCANNER_AUTH_VERSION . "\n";
-    $out .= "\n";
-    $out .= "SET FOREIGN_KEY_CHECKS=0;\n";
-    $out .= "SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n";
-
-    foreach ( $tables as $table ) {
-        $table = (string) $table;
-
-        // Skip if table does not exist.
-        $exists = $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $table ) );
-        if ( $exists !== $table ) {
-            continue;
-        }
-
-        $create_row = $wpdb->get_row( "SHOW CREATE TABLE {$table}", ARRAY_A );
-        if ( ! is_array( $create_row ) ) {
-            continue;
-        }
-
-        $create_sql = '';
-        foreach ( $create_row as $k => $v ) {
-            if ( stripos( (string) $k, 'Create Table' ) !== false ) {
-                $create_sql = (string) $v;
-                break;
-            }
-        }
-        if ( ! $create_sql ) {
-            continue;
-        }
-
-        $out .= "# Table: {$table}\n";
-        $out .= "DROP TABLE IF EXISTS `{$table}`;\n";
-        $out .= $create_sql . ";\n\n";
-
-        $columns = $wpdb->get_results( "DESCRIBE {$table}", ARRAY_A );
-        if ( ! is_array( $columns ) || ! $columns ) {
-            continue;
-        }
-
-        $fields = array();
-        foreach ( $columns as $col ) {
-            if ( isset( $col['Field'] ) ) {
-                $fields[] = (string) $col['Field'];
-            }
-        }
-
-        $field_list = '`' . implode( '`,`', $fields ) . '`';
-
-        $rows = $wpdb->get_results( "SELECT * FROM {$table}", ARRAY_A );
-        if ( is_array( $rows ) && $rows ) {
-            $batch = array();
-            $batch_size = 200;
-
-            foreach ( $rows as $row ) {
-                $values = array();
-                foreach ( $fields as $f ) {
-                    $values[] = joes_scanner_auth_sql_quote_value( array_key_exists( $f, $row ) ? $row[ $f ] : null );
-                }
-                $batch[] = '(' . implode( ',', $values ) . ')';
-
-                if ( count( $batch ) >= $batch_size ) {
-                    $out .= "INSERT INTO `{$table}` ({$field_list}) VALUES\n" . implode( ",\n", $batch ) . ";\n";
-                    $batch = array();
-                }
-            }
-
-            if ( $batch ) {
-                $out .= "INSERT INTO `{$table}` ({$field_list}) VALUES\n" . implode( ",\n", $batch ) . ";\n";
-            }
-        }
-
-        $out .= "\n";
-    }
-
-    $out .= "SET FOREIGN_KEY_CHECKS=1;\n";
-
-    return $out;
-}
-
-function joes_scanner_auth_create_backup_file( $prefix = 'joes-scanner-auth-backup' ) {
-    $dir = joes_scanner_auth_ensure_backup_dir();
-    if ( is_wp_error( $dir ) ) {
-        return $dir;
-    }
-
-    $safe_prefix = preg_replace( '/[^a-z0-9\-]/i', '', (string) $prefix );
-    if ( ! $safe_prefix ) {
-        $safe_prefix = 'joes-scanner-auth-backup';
-    }
-
-    $name = $safe_prefix . '-' . gmdate( 'Ymd-His' ) . '.sql';
-    $path = trailingslashit( (string) $dir ) . $name;
-
-    $sql = joes_scanner_auth_build_backup_sql();
-    $ok = @file_put_contents( $path, $sql );
-
-    if ( $ok === false ) {
-        return new WP_Error( 'backup_write', 'Unable to write backup file.' );
-    }
-
-    return $name;
-}
-
-function joes_scanner_auth_split_sql_statements( $sql ) {
-    $statements = array();
-    $len = strlen( $sql );
-    $buf = '';
-    $in_string = false;
-    $escape = false;
-
-    for ( $i = 0; $i < $len; $i++ ) {
-        $ch = $sql[ $i ];
-
-        if ( $in_string ) {
-            $buf .= $ch;
-
-            if ( $escape ) {
-                $escape = false;
-                continue;
-            }
-
-            if ( $ch === "\\" ) {
-                $escape = true;
-                continue;
-            }
-
-            if ( $ch === "'" ) {
-                $in_string = false;
-            }
-
-            continue;
-        }
-
-        // Not in string.
-        if ( $ch === "'" ) {
-            $in_string = true;
-            $buf .= $ch;
-            continue;
-        }
-
-        if ( $ch === ';' ) {
-            $stmt = trim( $buf );
-            $buf = '';
-            if ( $stmt ) {
-                $statements[] = $stmt;
-            }
-            continue;
-        }
-
-        $buf .= $ch;
-    }
-
-    $tail = trim( $buf );
-    if ( $tail ) {
-        $statements[] = $tail;
-    }
-
-    return $statements;
-}
-
-function joes_scanner_auth_run_sql_dump( $sql ) {
-    global $wpdb;
-
-    $errors = array();
-
-    $sql = (string) $sql;
-    $sql = preg_replace( "/\r\n|\r/", "\n", $sql );
-
-    // Remove full line comments.
-    $lines = explode( "\n", $sql );
-    $filtered = array();
-    foreach ( $lines as $line ) {
-        $trim = ltrim( $line );
-        if ( $trim === '' ) {
-            $filtered[] = $line;
-            continue;
-        }
-        if ( strpos( $trim, '#' ) === 0 || strpos( $trim, '--' ) === 0 ) {
-            continue;
-        }
-        $filtered[] = $line;
-    }
-    $sql = implode( "\n", $filtered );
-
-    $statements = joes_scanner_auth_split_sql_statements( $sql );
-    if ( ! $statements ) {
-        return array( 'ok' => false, 'errors' => array( 'No SQL statements found.' ) );
-    }
-
-    $wpdb->suppress_errors( true );
-
-    foreach ( $statements as $stmt ) {
-        $stmt = trim( $stmt );
-        if ( $stmt === '' ) {
-            continue;
-        }
-
-        $r = $wpdb->query( $stmt );
-        if ( $r === false ) {
-            $msg = $wpdb->last_error ? $wpdb->last_error : 'Unknown database error.';
-            $errors[] = $msg . ' Statement: ' . substr( $stmt, 0, 200 );
-        }
-    }
-
-    $wpdb->suppress_errors( false );
-
-    return array( 'ok' => empty( $errors ), 'errors' => $errors );
 }
 
 function joes_scanner_auth_resolve_backup_path( $filename ) {
@@ -2544,18 +2307,10 @@ function joes_scanner_auth_admin_post_restore_backup() {
         exit;
     }
 
-    // Safety backup before restore.
-    joes_scanner_auth_create_backup_file( 'joes-scanner-auth-pre-restore' );
-
-    $sql = @file_get_contents( $path );
-    if ( $sql === false ) {
-        $redirect = add_query_arg( 'jsauth_notice', 'backup_restore_failed', $redirect );
-        wp_safe_redirect( $redirect );
-        exit;
-    }
-
-    $res = joes_scanner_auth_run_sql_dump( $sql );
-    if ( ! isset( $res['ok'] ) || ! $res['ok'] ) {
+    $result = joes_scanner_auth_with_backup_lock( static function ( $dir ) use ( $path ) {
+        return joes_scanner_auth_restore_locked( $dir, $path );
+    } );
+    if ( is_wp_error( $result ) ) {
         $redirect = add_query_arg( 'jsauth_notice', 'backup_restore_failed', $redirect );
         wp_safe_redirect( $redirect );
         exit;
@@ -2582,64 +2337,43 @@ function joes_scanner_auth_admin_post_restore_upload() {
         exit;
     }
 
-    $dir = joes_scanner_auth_ensure_backup_dir();
+    $upload = $_FILES['backup_file'];
     $redirect = admin_url( 'options-general.php?page=joes-scanner-auth&tab=database' );
-
-    if ( is_wp_error( $dir ) ) {
-        $redirect = add_query_arg( 'jsauth_notice', 'backup_restore_failed', $redirect );
-        wp_safe_redirect( $redirect );
-        exit;
+    $extension = strtolower( pathinfo( (string) $upload['name'], PATHINFO_EXTENSION ) );
+    $ok = UPLOAD_ERR_OK === $upload['error'] && is_uploaded_file( $upload['tmp_name'] )
+        && in_array( $extension, array( 'sql', 'txt' ), true );
+    if ( $ok ) {
+        $type = wp_check_filetype_and_ext( $upload['tmp_name'], $upload['name'], array( 'sql' => 'application/sql', 'txt' => 'text/plain' ) );
+        // Fileinfo commonly identifies an exported .sql file as plain text.
+        if ( empty( $type['ext'] ) && 'sql' === $extension ) {
+            $type = wp_check_filetype_and_ext( $upload['tmp_name'], $upload['name'], array( 'sql' => 'text/plain' ) );
+        }
+        $ok = ! empty( $type['ext'] ) || current_user_can( 'unfiltered_upload' );
     }
-
-    require_once ABSPATH . 'wp-admin/includes/file.php';
-
-    $overrides = array(
-        'test_form' => false,
-        'mimes' => array(
-            'sql' => 'application/sql',
-            'txt' => 'text/plain',
-        ),
-    );
-
-    $upload = wp_handle_upload( $_FILES['backup_file'], $overrides );
-    if ( ! is_array( $upload ) || empty( $upload['file'] ) ) {
-        $redirect = add_query_arg( 'jsauth_notice', 'backup_restore_failed', $redirect );
-        wp_safe_redirect( $redirect );
-        exit;
-    }
-
-    $uploaded_path = (string) $upload['file'];
-    $ext = strtolower( pathinfo( $uploaded_path, PATHINFO_EXTENSION ) );
-    if ( $ext !== 'sql' && $ext !== 'txt' ) {
-        @unlink( $uploaded_path );
-        $redirect = add_query_arg( 'jsauth_notice', 'backup_restore_failed', $redirect );
-        wp_safe_redirect( $redirect );
-        exit;
-    }
-
-    $final_name = 'joes-scanner-auth-upload-' . gmdate( 'Ymd-His' ) . '.sql';
-    $final_path = trailingslashit( (string) $dir ) . $final_name;
-
-    @rename( $uploaded_path, $final_path );
-
-    // Safety backup before restore.
-    joes_scanner_auth_create_backup_file( 'joes-scanner-auth-pre-restore' );
-
-    $sql = @file_get_contents( $final_path );
-    if ( $sql === false ) {
-        $redirect = add_query_arg( 'jsauth_notice', 'backup_restore_failed', $redirect );
-        wp_safe_redirect( $redirect );
-        exit;
-    }
-
-    $res = joes_scanner_auth_run_sql_dump( $sql );
-    if ( ! isset( $res['ok'] ) || ! $res['ok'] ) {
-        $redirect = add_query_arg( 'jsauth_notice', 'backup_restore_failed', $redirect );
-        wp_safe_redirect( $redirect );
-        exit;
-    }
-
-    $redirect = add_query_arg( 'jsauth_notice', 'backup_restored', $redirect );
+    $result = $ok ? joes_scanner_auth_with_backup_lock( static function ( $dir ) use ( $upload ) {
+        $partial = $dir . '/.jsauth-upload.partial';
+        if ( ! move_uploaded_file( $upload['tmp_name'], $partial ) ) {
+            throw new RuntimeException( 'upload_write' );
+        }
+        try {
+            if ( filesize( $partial ) !== (int) $upload['size'] || ! chmod( $partial, 0600 ) ) {
+                throw new RuntimeException( 'upload_incomplete' );
+            }
+            $result = joes_scanner_auth_restore_locked( $dir, $partial );
+            if ( ! is_wp_error( $result ) ) {
+                $name = 'joes-scanner-auth-upload-' . gmdate( 'Ymd-His' ) . '-' . wp_generate_uuid4() . '.sql';
+                if ( ! rename( $partial, $dir . '/' . $name ) ) {
+                    throw new RuntimeException( 'upload_publish' );
+                }
+            }
+            return $result;
+        } finally {
+            if ( file_exists( $partial ) ) {
+                @unlink( $partial );
+            }
+        }
+    } ) : new WP_Error( 'backup_upload' );
+    $redirect = add_query_arg( 'jsauth_notice', is_wp_error( $result ) ? 'backup_restore_failed' : 'backup_restored', $redirect );
     wp_safe_redirect( $redirect );
     exit;
 }
@@ -2651,6 +2385,13 @@ function joes_scanner_auth_admin_post_save_backup_schedule() {
 
     check_admin_referer( 'joes_scanner_auth_backup_schedule' );
 
+    $result = joes_scanner_auth_with_backup_lock( 'joes_scanner_auth_save_backup_schedule_form' );
+    $redirect = admin_url( 'options-general.php?page=joes-scanner-auth&tab=database' );
+    wp_safe_redirect( add_query_arg( 'jsauth_notice', is_wp_error( $result ) ? 'backup_schedule_failed' : 'backup_schedule_saved', $redirect ) );
+    exit;
+}
+
+function joes_scanner_auth_save_backup_schedule_form() {
     $existing = joes_scanner_auth_backup_get_schedule();
 
     $enabled = isset( $_POST['jsauth_backup_enabled'] );
@@ -2738,10 +2479,7 @@ function joes_scanner_auth_admin_post_save_backup_schedule() {
         joes_scanner_auth_unschedule_backup_cron();
     }
 
-    $redirect = admin_url( 'options-general.php?page=joes-scanner-auth&tab=database' );
-    $redirect = add_query_arg( 'jsauth_notice', 'backup_schedule_saved', $redirect );
-    wp_safe_redirect( $redirect );
-    exit;
+    return true;
 }
 
 
@@ -4360,7 +4098,7 @@ function joes_scanner_auth_render_lookups_tab() {
     };
 
     // Observed receiver, site, talkgroup triples (authoritative association data) - shown first.
-    $triples = joes_scanner_auth_observed_triples_v2_get_rows( $selected_server, 5000 );
+    $triples = joes_scanner_auth_observed_triples_v2_get_rows( $selected_server, 5000, true );
     if ( ! is_array( $triples ) ) {
         $triples = array();
     }

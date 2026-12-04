@@ -1,3 +1,8 @@
+Joe's Scanner Auth API 2.7.8
+- Retain explicit system and target IDs and corrected labels in recorder-scoped observed talkgroups.
+- Upgrade the observed catalog in place. Legacy observed-triples requests and the Favorites wire format remain supported.
+- Retain the streaming backup changes shipped in 2.7.7.
+
 Joe's Scanner Auth API 2.7.6
 
 App directory integration

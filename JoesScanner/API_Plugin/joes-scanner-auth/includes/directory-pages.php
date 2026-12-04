@@ -4,6 +4,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/directory-views.php';
+
 add_action( 'init', static function () {
     add_shortcode( 'joes_scanner_server_submit', 'joes_scanner_auth_shortcode_server_submit' );
     add_shortcode( 'joes_scanner_my_servers', 'joes_scanner_auth_shortcode_my_servers' );
@@ -143,7 +145,7 @@ function joes_scanner_auth_admin_post_submit_server() {
     } elseif ( $actor && in_array( $op, array( 'save', '' ), true ) ) {
         $fields = joes_scanner_auth_dir_read_form( $actor );
         if ( is_wp_error( $fields ) ) {
-            joes_scanner_auth_dir_form_error( $fields );
+            joes_scanner_auth_dir_save_error( $fields, $actor );
         }
         $result = joes_scanner_auth_dir_save(
             $actor,
@@ -162,6 +164,9 @@ function joes_scanner_auth_admin_post_submit_server() {
         $result = joes_scanner_auth_dir_error( 'Verify your directory email or sign in to WordPress.', 403 );
     }
     if ( is_wp_error( $result ) ) {
+        if ( $actor && $op === 'save' ) {
+            joes_scanner_auth_dir_save_error( $result, $actor );
+        }
         joes_scanner_auth_dir_form_error( $result );
     }
     wp_safe_redirect( add_query_arg( 'directory_notice', $notice, wp_get_referer() ?: home_url( '/' ) ) );
@@ -176,12 +181,12 @@ function joes_scanner_auth_notify_admin_server_submission( $id ) {
     }
 }
 
-function joes_scanner_auth_dir_form_start( $op ) {
+function joes_scanner_auth_dir_form_start( $op, $return_url = '' ) {
     return '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
         . '<input type="hidden" name="action" value="joes_scanner_auth_submit_server" />'
         . '<input type="hidden" name="directory_op" value="' . esc_attr( $op ) . '" />'
         . '<input type="hidden" name="_wpnonce" value="' . esc_attr( joes_scanner_auth_dir_nonce() ) . '" />'
-        . wp_referer_field( false );
+        . ( $return_url ? '<input type="hidden" name="_wp_http_referer" value="' . esc_attr( $return_url ) . '">' : wp_referer_field( false ) );
 }
 
 function joes_scanner_auth_dir_notice() {
@@ -189,7 +194,7 @@ function joes_scanner_auth_dir_notice() {
         'sent'     => 'Check your email for a verification code.',
         'verified' => 'Email verified for My Servers.',
         'ended'    => 'Directory session ended.',
-        'pending'  => 'Changes submitted for review.',
+        'pending'  => 'Changes submitted for review. A moderator will review the listing before the changes are published.',
         'saved'    => 'Listing saved.',
         'removed'  => 'Listing removed.',
     );
@@ -201,15 +206,23 @@ function joes_scanner_auth_dir_verify_forms() {
     if ( ! is_ssl() || joes_scanner_auth_dir_browser() === '' ) {
         return '<p>Open My Servers over HTTPS to verify an email address.</p>';
     }
-    return '<p><a href="' . esc_url( wp_login_url( add_query_arg( joes_scanner_auth_dir_prefill(), get_permalink() ) ) ) . '">Log in to WordPress</a> or verify your email for My Servers access.</p>'
-        . '<p><a href="' . esc_url( wp_lostpassword_url() ) . '">Reset WordPress password</a></p>'
+    $args = joes_scanner_auth_dir_prefill();
+    $view = $_GET['directory_view'] ?? '';
+    if ( in_array( $view, array( 'mine', 'add' ), true ) ) {
+        $args['directory_view'] = $view;
+    }
+    $sent = ( $_GET['directory_notice'] ?? '' ) === 'sent';
+    return '<div class="jd-access"><h3>Access your directory account</h3><p>Sign in with your WordPress account or request an email code.</p>'
+        . '<p class="jd-actions"><a href="' . esc_url( wp_login_url( add_query_arg( $args, get_permalink() ) ) ) . '">Log in to WordPress</a>'
+        . '<a href="' . esc_url( wp_lostpassword_url() ) . '">Reset password</a></p>'
         . joes_scanner_auth_dir_form_start( 'issue' )
-        . '<p><label>Email address <input type="email" name="email" maxlength="100" required /></label> '
-        . '<button type="submit">Send verification code</button></p></form>'
+        . '<label>Email address<input type="email" name="email" autocomplete="email" maxlength="100" required></label>'
+        . '<button type="submit">Send verification code</button></form>'
+        . '<details' . ( $sent ? ' open' : '' ) . '><summary>Enter a verification code</summary>'
         . joes_scanner_auth_dir_form_start( 'verify' )
-        . '<p><label>Email address <input type="email" name="email" maxlength="100" required /></label> '
-        . '<label>Verification code <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required /></label> '
-        . '<button type="submit">Verify email</button></p></form>';
+        . '<label>Email address<input type="email" name="email" autocomplete="email" maxlength="100" required></label>'
+        . '<label>Eight-digit verification code<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required></label>'
+        . '<button type="submit">Verify email</button></form></details></div>';
 }
 
 function joes_scanner_auth_dir_prefill() {
@@ -248,11 +261,25 @@ function joes_scanner_auth_dir_recipient_names( array $ids ) {
     return implode( ', ', $names );
 }
 
-function joes_scanner_auth_dir_listing_fields( array $data ) {
+function joes_scanner_auth_dir_listing_fields( array $data, $grouped = false ) {
     $html = '';
+    $groups = array( 'server_name' => 'Recorder details', 'map_anchor' => 'Coverage', 'visibility' => 'Listing access' );
+    $hints = array(
+        'server_url' => 'Use the recorder address without a login, query string or fragment.',
+        'map_anchor' => 'Use a city, county or landmark to locate your coverage.',
+        'audience'   => 'For Restricted listings, enter existing WordPress usernames separated by commas.',
+    );
     foreach ( joes_scanner_auth_dir_labels() as $name => $label ) {
+        if ( $grouped && isset( $groups[$name] ) ) {
+            $html .= ( $html === '' ? '' : '</fieldset>' ) . '<fieldset><legend>' . esc_html( $groups[$name] ) . '</legend>';
+        }
+        $help = $grouped ? ( $hints[$name] ?? '' ) : '';
+        $help_id = $help ? wp_unique_id( 'jd-help-' ) : '';
+        $described = $help_id ? ' aria-describedby="' . esc_attr( $help_id ) . '"' : '';
         $value = $data[$name];
-        $html .= '<p><label>' . esc_html( $label ) . '<br />';
+        $required = in_array( $name, array( 'server_name', 'server_url', 'map_anchor' ), true );
+        $html .= ( $name === 'audience' ? '<p data-jd-recipients>' : '<p>' ) . '<label>' . esc_html( $label )
+            . ( $required && $grouped ? ' (required)' : '' ) . ' ';
         if ( $name === 'visibility' ) {
             $html .= '<select name="visibility">';
             foreach ( array( 'public', 'private', 'restricted' ) as $choice ) {
@@ -261,25 +288,26 @@ function joes_scanner_auth_dir_listing_fields( array $data ) {
             $html .= '</select>';
         } elseif ( $name === 'description' || $name === 'audience' ) {
             $value = $name === 'audience' ? joes_scanner_auth_dir_recipient_names( $value ) : $value;
-            $html .= '<textarea name="' . esc_attr( $name ) . '" maxlength="2000" rows="3">' . esc_textarea( $value ) . '</textarea>';
+            $html .= '<textarea name="' . esc_attr( $name ) . '"' . $described . ' maxlength="2000" rows="3">' . esc_textarea( $value ) . '</textarea>';
         } elseif ( strpos( $name, 'requires_' ) === 0 ) {
             $html .= '<input type="checkbox" name="' . esc_attr( $name ) . '" value="1"' . checked( $value, 1, false ) . ' />';
         } else {
             $url = in_array( $name, array( 'server_url', 'info_url' ), true );
-            $required = in_array( $name, array( 'server_name', 'server_url', 'map_anchor' ), true );
             $html .= '<input type="' . ( $url ? 'url' : 'text' ) . '" maxlength="' . ( $url ? 255 : 120 ) . '" name="'
-                . esc_attr( $name ) . '" value="' . esc_attr( $value ) . '"' . ( $required ? ' required' : '' ) . ' />';
+                . esc_attr( $name ) . '" value="' . esc_attr( $value ) . '"' . $described . ( $required ? ' required' : '' ) . ' />';
         }
         $html .= '</label>';
-        if ( $name === 'audience' ) {
-            $html .= '<br /><small>For Restricted listings, enter existing WordPress usernames separated by commas.</small>';
+        if ( $help ) {
+            $html .= '<small id="' . esc_attr( $help_id ) . '">' . esc_html( $help ) . '</small>';
+        } elseif ( $name === 'audience' ) {
+            $html .= '<small>' . esc_html( $hints['audience'] ) . '</small>';
         }
         $html .= '</p>';
     }
-    return $html;
+    return $html . ( $grouped ? '</fieldset>' : '' );
 }
 
-function joes_scanner_auth_dir_listing_form( $row = null ) {
+function joes_scanner_auth_dir_listing_form( $row = null, $retry = null, $return_url = '' ) {
     $fields = joes_scanner_auth_dir_fields( $row );
     if ( ! $row && ( $prefill = joes_scanner_auth_dir_prefill() ) ) {
         $fields['server_url'] = $prefill['directory_address'];
@@ -291,17 +319,23 @@ function joes_scanner_auth_dir_listing_form( $row = null ) {
             $fields = array_replace( $fields, array_intersect_key( (array) json_decode( $proposal->changes_json, true ), $fields ) );
         }
     }
-    $html = joes_scanner_auth_dir_form_start( 'save' );
+    if ( is_array( $retry ) ) {
+        $fields = array_replace( $fields, $retry );
+    }
+    $html = joes_scanner_auth_dir_form_start( 'save', $return_url );
     if ( $row ) {
         $html .= '<input type="hidden" name="id" value="' . (int) $row->id . '" />'
             . '<input type="hidden" name="directory_version" value="' . (int) $row->directory_version . '" />';
     }
-    $html .= joes_scanner_auth_dir_listing_fields( $fields );
+    $html .= joes_scanner_auth_dir_listing_fields( $fields, true );
     if ( empty( $row->agreement_accepted ) ) {
-        $html .= '<p><label><input type="checkbox" name="agreement_accept" value="1" /> I accept the terms for Public listings.</label><br /><small>'
-            . esc_html( joes_scanner_auth_server_directory_agreement_text() ) . '</small></p>';
+        $html .= '<fieldset data-jd-agreement><legend>Public listing agreement</legend>';
+        foreach ( preg_split( '/(?<=\\.)\\s+/u', joes_scanner_auth_server_directory_agreement_text() ) as $sentence ) {
+            $html .= '<p>' . esc_html( $sentence ) . '</p>';
+        }
+        $html .= '<label><input type="checkbox" name="agreement_accept" value="1"> I accept the terms for Public listings.</label></fieldset>';
     }
-    $label = $row && in_array( $row->status, array( 'removed', 'rejected' ), true ) ? 'Resubmit listing' : 'Save listing';
+    $label = $row && in_array( $row->status, array( 'removed', 'rejected' ), true ) ? 'Resubmit listing' : ( $row ? 'Save changes' : 'Submit listing' );
     return $html . '<p><button type="submit">' . esc_html( $label ) . '</button></p></form>';
 }
 
@@ -309,16 +343,16 @@ function joes_scanner_auth_shortcode_server_submit() {
     if ( ! headers_sent() ) {
         joes_scanner_auth_dir_private_headers();
     }
-    return joes_scanner_auth_dir_notice() . ( is_ssl() && joes_scanner_auth_dir_actor()
+    return '<section class="js-directory jd-add"><h2>Add Server</h2>' . joes_scanner_auth_dir_notice() . ( is_ssl() && joes_scanner_auth_dir_actor()
         ? joes_scanner_auth_dir_listing_form()
-        : joes_scanner_auth_dir_verify_forms() );
+        : joes_scanner_auth_dir_verify_forms() ) . '</section>';
 }
 
 function joes_scanner_auth_dir_pending_preview( $revision ) {
     if ( ! $revision ) {
         return '';
     }
-    $html = '<p><strong>Pending revision</strong></p><dl>';
+    $html = '<details class="jd-revision"><summary>Pending revision</summary><dl>';
     foreach ( (array) json_decode( $revision->changes_json, true ) as $field => $value ) {
         $label = joes_scanner_auth_dir_labels()[$field] ?? '';
         if ( $label === '' ) {
@@ -331,39 +365,58 @@ function joes_scanner_auth_dir_pending_preview( $revision ) {
         }
         $html .= '<dt>' . esc_html( $label ) . '</dt><dd>' . esc_html( $value ) . '</dd>';
     }
-    return $html . '</dl>';
+    return $html . '</dl></details>';
 }
 
 function joes_scanner_auth_shortcode_my_servers() {
+    if ( joes_scanner_auth_dir_prefill() ) {
+        return joes_scanner_auth_shortcode_server_submit();
+    }
+    return joes_scanner_auth_dir_owner_panel( true );
+}
+
+function joes_scanner_auth_dir_owner_panel( $standalone ) {
     global $wpdb;
     if ( ! headers_sent() ) {
         joes_scanner_auth_dir_private_headers();
     }
-    $html = '<section class="jsauth-my-servers"><h2>My Servers</h2>' . joes_scanner_auth_dir_notice();
+    $html = '<section class="js-directory jsauth-my-servers"><h2>My Servers</h2>' . joes_scanner_auth_dir_notice();
     $actor = is_ssl() ? joes_scanner_auth_dir_actor() : 0;
     if ( ! $actor ) {
         return $html . joes_scanner_auth_dir_verify_forms() . '</section>';
     }
+    $html .= '<p class="jd-session">' . ( is_user_logged_in() ? 'Signed in with WordPress.' : 'Email verified for this directory session.' ) . '</p>';
     if ( ! is_user_logged_in() ) {
         $html .= joes_scanner_auth_dir_form_start( 'end' ) . '<p><button type="submit">End directory session</button> '
             . '<a href="' . esc_url( wp_lostpassword_url() ) . '">Set or reset WordPress password</a></p></form>';
     }
     $directory = joes_scanner_auth_table_server_directory();
     $mine = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$directory} WHERE owner_user_id = %d ORDER BY id DESC", $actor ) );
+    if ( ! $mine ) {
+        $html .= '<p class="jd-empty">You have no listings yet.</p>';
+        if ( ! $standalone ) {
+            $html .= '<p><a class="jd-primary" href="' . esc_url( add_query_arg( 'directory_view', 'add', get_permalink() ) ) . '">Add Server</a></p>';
+        }
+    }
+    if ( $mine ) {
+        $html .= '<p class="jd-session">Recorder verification status is unavailable for these listings.</p>';
+    }
     foreach ( $mine as $row ) {
-        $html .= '<article><h3>' . esc_html( $row->server_name ) . '</h3>'
-            . '<p>' . esc_html( ucfirst( $row->visibility ) . ' · ' . ucfirst( $row->status ) ) . '</p>'
+        $html .= '<article class="jd-owner-card"><h3>' . esc_html( $row->server_name ) . '</h3>'
+            . '<p class="jd-state"><span>Visibility: ' . esc_html( ucfirst( $row->visibility ) ) . '</span><span>Moderation: ' . esc_html( ucfirst( $row->status ) ) . '</span></p>'
             . joes_scanner_auth_dir_pending_preview( joes_scanner_auth_dir_revision( (int) $row->id, 'pending' ) );
         if ( $row->reject_reason ) {
             $html .= '<p>Review explanation — ' . esc_html( $row->reject_reason ) . '</p>';
         }
         if ( $row->status !== 'suspended' ) {
-            $html .= '<details><summary>Edit listing</summary>' . joes_scanner_auth_dir_listing_form( $row ) . '</details>';
+            $html .= '<div class="jd-controls"><details class="jd-edit"><summary class="jd-primary">Edit listing</summary>' . joes_scanner_auth_dir_listing_form( $row ) . '</details>';
             if ( $row->status !== 'removed' ) {
-                $html .= joes_scanner_auth_dir_form_start( 'remove' )
+                $html .= '<details class="jd-remove"><summary>Remove listing</summary><p>Remove <strong>' . esc_html( $row->server_name ) . '</strong> from the directory?</p>'
+                    . joes_scanner_auth_dir_form_start( 'remove' )
                     . '<input type="hidden" name="id" value="' . (int) $row->id . '" />'
-                    . '<p><button type="submit">Remove listing</button></p></form>';
+                    . '<button type="submit">Confirm removal</button></form></details>';
             }
+            $html .= '</div>';
         }
         $html .= '</article>';
     }
@@ -377,7 +430,10 @@ function joes_scanner_auth_shortcode_my_servers() {
     if ( $shared ) {
         $html .= '<h3>Shared with you</h3>' . joes_scanner_auth_dir_render_public_list( $shared );
     }
-    return $html . '<details><summary>Add a server</summary>' . joes_scanner_auth_dir_listing_form() . '</details></section>';
+    if ( $standalone ) {
+        $html .= '<details><summary class="jd-primary">Add Server</summary>' . joes_scanner_auth_dir_listing_form() . '</details>';
+    }
+    return $html . '</section>';
 }
 
 function joes_scanner_auth_dir_public_rows( $search = '', $alphabetical = false ) {
@@ -393,38 +449,4 @@ function joes_scanner_auth_dir_public_rows( $search = '', $alphabetical = false 
     }
     $sql .= $alphabetical ? ' ORDER BY d.server_name,d.id' : ' ORDER BY d.sort_order,d.server_name,d.id';
     return $wpdb->get_results( $sql );
-}
-
-function joes_scanner_auth_dir_render_public_list( array $rows ) {
-    if ( ! $rows ) {
-        return '<p>No servers found.</p>';
-    }
-    $html = '<ul>';
-    foreach ( $rows as $row ) {
-        $url = joes_scanner_auth_dir_url( $row->server_url );
-        if ( $url === '' ) {
-            continue;
-        }
-        $html .= '<li><a href="' . esc_url( $url ) . '">' . esc_html( $row->server_name ) . '</a>';
-        if ( ! empty( $row->area_label ) ) {
-            $html .= ' · ' . esc_html( $row->area_label );
-        }
-        if ( ! empty( $row->description ) ) {
-            $html .= '<p>' . esc_html( $row->description ) . '</p>';
-        }
-        $html .= '</li>';
-    }
-    return $html . '</ul>';
-}
-
-function joes_scanner_auth_shortcode_public_directory() {
-    $search = isset( $_GET['directory_search'] ) && is_string( $_GET['directory_search'] )
-        ? sanitize_text_field( wp_unslash( $_GET['directory_search'] ) ) : '';
-    $action = get_permalink();
-    // Plain WordPress permalinks identify a page through the query string.
-    $page_field = get_option( 'permalink_structure' ) ? '' : '<input type="hidden" name="page_id" value="' . (int) get_queried_object_id() . '" />';
-    return '<form method="get" action="' . esc_url( $action ) . '">' . $page_field
-        . '<p><label>Search servers <input type="search" name="directory_search" value="' . esc_attr( $search ) . '" /></label> '
-        . '<button type="submit">Search</button></p></form>'
-        . joes_scanner_auth_dir_render_public_list( joes_scanner_auth_dir_public_rows( $search, true ) );
 }

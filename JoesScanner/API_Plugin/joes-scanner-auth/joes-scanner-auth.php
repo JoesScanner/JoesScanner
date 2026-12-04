@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Joe's Scanner Auth API
  * Description: REST endpoint and admin settings for authenticating Joe's Scanner app users against WordPress + SureCart subscriptions, with connection tracking and reporting.
- * Version: 2.7.6
+ * Version: 2.7.8
  * Author: Joe's Scanner
  */
 
@@ -17,6 +17,7 @@ require_once __DIR__ . '/includes/constants.php';
 require_once __DIR__ . '/includes/options.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/tracking.php';
+require_once __DIR__ . '/includes/backup.php';
 require_once __DIR__ . '/includes/admin.php';
 require_once __DIR__ . '/includes/comms.php';
 require_once __DIR__ . '/includes/directory-store.php';

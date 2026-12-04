@@ -413,6 +413,8 @@ $sql_comms_changes = "CREATE TABLE {$comms_changes_tbl} (
         site_label VARCHAR(255) NOT NULL,
         talkgroup_value VARCHAR(128) NOT NULL,
         talkgroup_label VARCHAR(255) NOT NULL,
+        system_id VARCHAR(128) NULL,
+        target_id VARCHAR(128) NULL,
         seen_count BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
         first_seen_utc DATETIME NOT NULL,
         last_seen_utc DATETIME NOT NULL,
@@ -458,7 +460,9 @@ $sql_comms_changes = "CREATE TABLE {$comms_changes_tbl} (
 
     joes_scanner_auth_observed_triples_migrate_v1_to_v2();
 
-    if ( joes_scanner_auth_table_exists( joes_scanner_auth_favorites_table() ) && joes_scanner_auth_install_directory() ) {
+    $observed_columns = $wpdb->get_col( "SHOW COLUMNS FROM {$observed_v2_tbl}" );
+    if ( in_array( 'system_id', (array) $observed_columns, true ) && in_array( 'target_id', (array) $observed_columns, true )
+        && joes_scanner_auth_table_exists( joes_scanner_auth_favorites_table() ) && joes_scanner_auth_install_directory() ) {
         update_option( JOES_SCANNER_AUTH_DB_VERSION_KEY, JOES_SCANNER_AUTH_PLUGIN_DB_VERSION );
     }
 
@@ -937,7 +941,7 @@ function joes_scanner_auth_backup_should_stop( $schedule ) {
     return false;
 }
 
-function joes_scanner_auth_backup_prune_auto_files( $keep_count ) {
+function joes_scanner_auth_backup_prune_auto_files( $keep_count, $published = null ) {
     if ( ! function_exists( 'joes_scanner_auth_list_backup_files' ) ) {
         return;
     }
@@ -956,7 +960,10 @@ function joes_scanner_auth_backup_prune_auto_files( $keep_count ) {
         }
     }
 
-    usort( $auto, function ( $a, $b ) {
+    usort( $auto, function ( $a, $b ) use ( $published ) {
+        if ( $a['name'] === $published || $b['name'] === $published ) {
+            return (int) ( $b['name'] === $published ) - (int) ( $a['name'] === $published );
+        }
         $am = isset( $a['mtime'] ) ? (int) $a['mtime'] : 0;
         $bm = isset( $b['mtime'] ) ? (int) $b['mtime'] : 0;
         return $bm <=> $am;
@@ -987,6 +994,18 @@ function joes_scanner_auth_run_backup_tick() {
         return;
     }
 
+    if ( time() < max( (int) $schedule['next_run_utc'], (int) ( $schedule['retry_after_utc'] ?? 0 ) ) ) {
+        return;
+    }
+    return joes_scanner_auth_with_backup_lock( 'joes_scanner_auth_run_backup_locked' );
+}
+
+function joes_scanner_auth_run_backup_locked( $dir ) {
+    wp_cache_delete( JOES_SCANNER_AUTH_BACKUP_SCHEDULE_OPTION, 'options' );
+    $schedule = joes_scanner_auth_backup_get_schedule();
+    if ( empty( $schedule['enabled'] ) || time() < (int) ( $schedule['retry_after_utc'] ?? 0 ) ) {
+        return;
+    }
     $now_utc = time();
 
     // Bootstrap next run.
@@ -1008,26 +1027,62 @@ function joes_scanner_auth_run_backup_tick() {
         return;
     }
 
-    if ( function_exists( 'joes_scanner_auth_create_backup_file' ) ) {
-        $result = joes_scanner_auth_create_backup_file( 'joes-scanner-auth-auto' );
-        // Ignore failure, still advance schedule so it does not spin.
+    // Reserve this occurrence before starting I/O so a killed worker also backs off.
+    $name = $schedule['pending_file'] ?? '';
+    if ( ! preg_match( '/^joes-scanner-auth-auto-[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\\.sql$/D', $name ) ) {
+        $name = 'joes-scanner-auth-auto-' . gmdate( 'Ymd-His' ) . '-' . wp_generate_uuid4() . '.sql';
     }
-
-    $schedule['last_run_utc'] = $now_utc;
-    $schedule['occurrence_count'] = isset( $schedule['occurrence_count'] ) ? ( (int) $schedule['occurrence_count'] + 1 ) : 1;
-
-    // Prune old auto backups.
-    $keep = isset( $schedule['keep_count'] ) ? (int) $schedule['keep_count'] : 10;
-    joes_scanner_auth_backup_prune_auto_files( $keep );
-
-    $schedule['next_run_utc'] = joes_scanner_auth_backup_compute_next_run_utc( $schedule, $now_utc );
+    $schedule['pending_file'] = $name;
+    $schedule['last_attempt_utc'] = $now_utc;
+    $attempt = min( 10, 1 + (int) ( $schedule['failed_attempts'] ?? 0 ) );
+    $schedule['failed_attempts'] = $attempt;
+    $delay = min( DAY_IN_SECONDS, 300 * ( 2 ** ( $attempt - 1 ) ) );
+    $schedule['retry_after_utc'] = $now_utc + $delay;
+    if ( ! update_option( JOES_SCANNER_AUTH_BACKUP_SCHEDULE_OPTION, $schedule, false ) ) {
+        error_log( 'JoesScanner backup failed to persist retry state' );
+        return;
+    }
+    // A kill after atomic publication can leave accounting pending. Adopt that exact file.
+    if ( is_file( $dir . '/' . $name ) ) {
+        $file = @fopen( $dir . '/' . $name, 'rb' );
+        if ( ! $file ) {
+            return new WP_Error( 'backup_read' );
+        }
+        try {
+            joes_scanner_auth_verify_dump( $file, null, true );
+        } catch ( Throwable $error ) {
+            // Leave the suspect file untouched and choose a fresh name on the next retry.
+            unset( $schedule['pending_file'] );
+            joes_scanner_auth_backup_save_schedule( $schedule );
+            error_log( 'JoesScanner backup pending file failed verification' );
+            return new WP_Error( 'backup_integrity' );
+        } finally {
+            fclose( $file );
+        }
+    } else {
+        $result = joes_scanner_auth_export_locked( $dir, 'joes-scanner-auth-auto', $name );
+        if ( is_wp_error( $result ) ) {
+            $schedule['retry_after_utc'] = time() + $delay;
+            joes_scanner_auth_backup_save_schedule( $schedule );
+            error_log( 'JoesScanner backup scheduled retry epoch=' . $schedule['retry_after_utc'] );
+            return $result;
+        }
+    }
+    unset( $schedule['pending_file'], $schedule['failed_attempts'], $schedule['retry_after_utc'] );
+    $schedule['last_run_utc'] = time();
+    ++$schedule['occurrence_count'];
+    $schedule['next_run_utc'] = joes_scanner_auth_backup_compute_next_run_utc( $schedule, $schedule['last_run_utc'] );
 
     if ( joes_scanner_auth_backup_should_stop( $schedule ) ) {
         $schedule['enabled'] = false;
-        joes_scanner_auth_unschedule_backup_cron();
+    }
+    if ( update_option( JOES_SCANNER_AUTH_BACKUP_SCHEDULE_OPTION, $schedule, false ) ) {
+        joes_scanner_auth_backup_prune_auto_files( $schedule['keep_count'], $name );
+        if ( ! $schedule['enabled'] ) {
+            joes_scanner_auth_unschedule_backup_cron();
+        }
     }
 
-    joes_scanner_auth_backup_save_schedule( $schedule );
 }
 
 /*
@@ -1594,6 +1649,13 @@ function joes_scanner_auth_observed_triples_v2_upsert_many( $server_key, array $
             continue;
         }
 
+        // Older clients send only labels. Only accept an explicit pair that reconstructs this recorder lookup key.
+        $system_id = isset( $it['system_id'] ) && is_string( $it['system_id'] ) ? trim( $it['system_id'] ) : '';
+        $target_id = isset( $it['target_id'] ) && is_string( $it['target_id'] ) ? trim( $it['target_id'] ) : '';
+        if ( $system_id === '' || ! ctype_digit( $target_id ) || $target_id . '-' . $system_id !== $tv ) {
+            $system_id = $target_id = '';
+        }
+
         $delta = 1;
         if ( isset( $it['seen_count_delta'] ) && is_numeric( $it['seen_count_delta'] ) ) {
             $delta = (int) $it['seen_count_delta'];
@@ -1606,7 +1668,13 @@ function joes_scanner_auth_observed_triples_v2_upsert_many( $server_key, array $
         if ( isset( $it['last_seen_utc'] ) && is_string( $it['last_seen_utc'] ) ) {
             $candidate = sanitize_text_field( $it['last_seen_utc'] );
             if ( $candidate ) {
-                $last_seen = $candidate;
+                // .NET sends round-trip UTC timestamps. MariaDB DATETIME expects UTC SQL form.
+                if ( preg_match( '/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})?$/D', $candidate ) ) {
+                    $time = strtotime( $candidate . ( preg_match( '/(?:Z|[+-]\d{2}:\d{2})$/D', $candidate ) ? '' : ' UTC' ) );
+                    if ( $time !== false ) {
+                        $last_seen = gmdate( 'Y-m-d H:i:s', $time );
+                    }
+                }
             }
         }
         if ( ! $last_seen ) {
@@ -1619,26 +1687,28 @@ function joes_scanner_auth_observed_triples_v2_upsert_many( $server_key, array $
 
         $sql = "INSERT INTO {$tbl} (
             server_key, receiver_value, receiver_label, site_value, site_label, talkgroup_value, talkgroup_label,
-            seen_count, first_seen_utc, last_seen_utc,
+            system_id, target_id, seen_count, first_seen_utc, last_seen_utc,
             last_source_device_hash, last_source_user_id, last_source_email
-        ) VALUES (%s,%s,%s,%s,%s,%s,%s,%d,%s,%s,%s,%d,%s)
+        ) VALUES (%s,%s,%s,%s,%s,%s,%s,NULLIF(%s,''),NULLIF(%s,''),%d,%s,%s,%s,%d,%s)
         ON DUPLICATE KEY UPDATE
+            system_id = COALESCE(system_id, VALUES(system_id)),
+            target_id = COALESCE(target_id, VALUES(target_id)),
             receiver_label = CASE
                 WHEN receiver_label IS NULL OR receiver_label = '' THEN VALUES(receiver_label)
                 WHEN VALUES(receiver_label) IS NULL OR VALUES(receiver_label) = '' THEN receiver_label
-                WHEN CHAR_LENGTH(VALUES(receiver_label)) > CHAR_LENGTH(receiver_label) THEN VALUES(receiver_label)
+                WHEN VALUES(last_seen_utc) > last_seen_utc THEN VALUES(receiver_label)
                 ELSE receiver_label
             END,
             site_label = CASE
                 WHEN site_label IS NULL OR site_label = '' THEN VALUES(site_label)
                 WHEN VALUES(site_label) IS NULL OR VALUES(site_label) = '' THEN site_label
-                WHEN CHAR_LENGTH(VALUES(site_label)) > CHAR_LENGTH(site_label) THEN VALUES(site_label)
+                WHEN VALUES(last_seen_utc) > last_seen_utc THEN VALUES(site_label)
                 ELSE site_label
             END,
             talkgroup_label = CASE
                 WHEN talkgroup_label IS NULL OR talkgroup_label = '' THEN VALUES(talkgroup_label)
                 WHEN VALUES(talkgroup_label) IS NULL OR VALUES(talkgroup_label) = '' THEN talkgroup_label
-                WHEN CHAR_LENGTH(VALUES(talkgroup_label)) > CHAR_LENGTH(talkgroup_label) THEN VALUES(talkgroup_label)
+                WHEN VALUES(last_seen_utc) > last_seen_utc THEN VALUES(talkgroup_label)
                 ELSE talkgroup_label
             END,
             seen_count = seen_count + VALUES(seen_count),
@@ -1657,6 +1727,8 @@ function joes_scanner_auth_observed_triples_v2_upsert_many( $server_key, array $
                 $sl,
                 $tv,
                 $tl,
+                $system_id,
+                $target_id,
                 $delta,
                 joes_scanner_auth_now_utc_mysql(),
                 $last_seen,
@@ -1681,7 +1753,7 @@ function joes_scanner_auth_observed_triples_v2_upsert_many( $server_key, array $
     return array( 'inserted' => $inserted, 'updated' => $updated );
 }
 
-function joes_scanner_auth_observed_triples_v2_get_rows( $server_key, $limit = 5000 ) {
+function joes_scanner_auth_observed_triples_v2_get_rows( $server_key, $limit = 5000, $include_source = false ) {
     global $wpdb;
 
     $server_key = joes_scanner_auth_lookups_normalize_server_key( $server_key );
@@ -1702,9 +1774,10 @@ function joes_scanner_auth_observed_triples_v2_get_rows( $server_key, $limit = 5
         $limit = 20000;
     }
 
+    $source_columns = $include_source ? ', last_source_device_hash, last_source_email' : '';
     // Order for admin display and deterministic export style: Receiver then Site then Talkgroup.
     $sql = $wpdb->prepare(
-        "SELECT receiver_value, receiver_label, site_value, site_label, talkgroup_value, talkgroup_label, seen_count, first_seen_utc, last_seen_utc, last_source_device_hash, last_source_email
+        "SELECT receiver_value, receiver_label, site_value, site_label, talkgroup_value, talkgroup_label, system_id, target_id, seen_count, first_seen_utc, last_seen_utc{$source_columns}
          FROM {$tbl}
          WHERE server_key = %s
          ORDER BY
@@ -1717,6 +1790,11 @@ function joes_scanner_auth_observed_triples_v2_get_rows( $server_key, $limit = 5
     );
 
     $rows = $wpdb->get_results( $sql, ARRAY_A );
+    foreach ( (array) $rows as $index => $row ) {
+        if ( $row['system_id'] === null || $row['target_id'] === null ) {
+            unset( $rows[$index]['system_id'], $rows[$index]['target_id'] );
+        }
+    }
     return is_array( $rows ) ? $rows : array();
 }
 
@@ -1760,67 +1838,34 @@ function joes_scanner_auth_observed_triples_migrate_v1_to_v2( $server_key = '' )
         return array( 'migrated_servers' => 0, 'migrated_rows' => 0 );
     }
 
-    $where = '';
-    $params = array();
+    $counts = array( 'migrated_servers' => 0, 'migrated_rows' => 0 );
+    $keys = $server_key === ''
+        ? $wpdb->get_col( "SELECT DISTINCT server_key FROM {$source_tbl}" )
+        : array( joes_scanner_auth_lookups_normalize_server_key( $server_key ) );
 
-    $server_key = joes_scanner_auth_lookups_normalize_server_key( $server_key );
-    if ( $server_key !== '' ) {
-        $where = 'WHERE server_key = %s';
-        $params[] = $server_key;
-    }
-
-    $sql = "SELECT server_key, receiver_value, receiver_label, site_value, site_label, talkgroup_value, talkgroup_label, seen_count, first_seen_utc, last_seen_utc, last_source_device_hash, last_source_user_id, last_source_email FROM {$source_tbl} {$where} ORDER BY server_key ASC, id ASC";
-    if ( ! empty( $params ) ) {
-        $rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A );
-    } else {
-        $rows = $wpdb->get_results( $sql, ARRAY_A );
-    }
-
-    if ( ! is_array( $rows ) || empty( $rows ) ) {
-        return array( 'migrated_servers' => 0, 'migrated_rows' => 0 );
-    }
-
-    $items_by_server = array();
-    foreach ( $rows as $row ) {
-        if ( ! is_array( $row ) ) {
+    // Both schemas use the same composite key. Copy historical rows intact.
+    // Existing v2 rows may include the same observations from an earlier migration.
+    $columns = 'server_key, receiver_value, receiver_label, site_value, site_label, talkgroup_value, talkgroup_label,
+        seen_count, first_seen_utc, last_seen_utc, last_source_device_hash, last_source_user_id, last_source_email';
+    foreach ( (array) $keys as $key ) {
+        if ( $key === '' ) {
             continue;
         }
-
-        $k = isset( $row['server_key'] ) ? joes_scanner_auth_lookups_normalize_server_key( (string) $row['server_key'] ) : '';
-        if ( $k === '' ) {
-            continue;
+        $added = $wpdb->query( $wpdb->prepare(
+            "INSERT INTO {$target_tbl} ({$columns}) SELECT {$columns} FROM {$source_tbl} src
+             WHERE src.server_key = %s AND NOT EXISTS (
+                SELECT 1 FROM {$target_tbl} dst WHERE dst.server_key = src.server_key
+                AND dst.receiver_value = src.receiver_value AND dst.site_value = src.site_value
+                AND dst.talkgroup_value = src.talkgroup_value
+             ) ON DUPLICATE KEY UPDATE seen_count = {$target_tbl}.seen_count",
+            $key
+        ) );
+        if ( $added > 0 ) {
+            $counts['migrated_servers']++;
+            $counts['migrated_rows'] += $added;
         }
-
-        $items_by_server[ $k ][] = array(
-            'receiver_value'  => isset( $row['receiver_value'] ) ? (string) $row['receiver_value'] : '',
-            'receiver_label'  => isset( $row['receiver_label'] ) ? (string) $row['receiver_label'] : '',
-            'site_value'      => isset( $row['site_value'] ) ? (string) $row['site_value'] : '',
-            'site_label'      => isset( $row['site_label'] ) ? (string) $row['site_label'] : '',
-            'talkgroup_value' => isset( $row['talkgroup_value'] ) ? (string) $row['talkgroup_value'] : '',
-            'talkgroup_label' => isset( $row['talkgroup_label'] ) ? (string) $row['talkgroup_label'] : '',
-            'seen_count_delta'=> isset( $row['seen_count'] ) && is_numeric( $row['seen_count'] ) ? max( 1, (int) $row['seen_count'] ) : 1,
-            'last_seen_utc'   => isset( $row['last_seen_utc'] ) ? (string) $row['last_seen_utc'] : null,
-        );
     }
-
-    $migrated_servers = 0;
-    $migrated_rows = 0;
-    foreach ( $items_by_server as $k => $items ) {
-        $res = joes_scanner_auth_observed_triples_v2_upsert_many(
-            $k,
-            $items,
-            array(
-                'device_id_hash' => '',
-                'user_id' => null,
-                'email' => null,
-            )
-        );
-        $migrated_servers++;
-        $migrated_rows += isset( $res['inserted'] ) ? (int) $res['inserted'] : 0;
-        $migrated_rows += isset( $res['updated'] ) ? (int) $res['updated'] : 0;
-    }
-
-    return array( 'migrated_servers' => $migrated_servers, 'migrated_rows' => $migrated_rows );
+    return $counts;
 }
 
 function joes_scanner_auth_observed_triples_delete_row( $server_key, $receiver_value, $site_value, $talkgroup_value ) {
