@@ -173,6 +173,20 @@
             key.StartsWith("id:", StringComparison.Ordinal) && !key.AsSpan(3).Equals(label, StringComparison.OrdinalIgnoreCase)
                 ? $"{label} ({key[3..]})" : label;
 
+        private string DisplayTalkgroup()
+        {
+            if (!GroupKey.StartsWith("id:", StringComparison.Ordinal))
+                return Talkgroup;
+
+            var id = GroupKey[3..];
+            if (id.Length == 0 || !id.Split('|').All(part => part.Length > 0 && part.All(char.IsAsciiDigit)))
+                return Talkgroup;
+
+            var suffix = $" ({id})";
+            return Talkgroup.Length > suffix.Length && Talkgroup.EndsWith(suffix, StringComparison.Ordinal)
+                ? Talkgroup[..^suffix.Length] : Talkgroup;
+        }
+
         public string DisplayKey
         {
             get
@@ -180,7 +194,7 @@
                 if (SystemKey.Length != 0)
                 {
                     var system = WithId(SystemLabel, SystemKey);
-                    return Level == FilterLevel.System ? system : $"{system} › {Talkgroup}";
+                    return Level == FilterLevel.System ? system : $"{system} › {DisplayTalkgroup()}";
                 }
                 return Level switch
                 {

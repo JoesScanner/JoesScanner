@@ -31,10 +31,23 @@ static void FilterRowPresentation()
         "The Settings page owns vertical scrolling and the filter list has no viewport height limit.");
     var rule = new FilterRule { Level = FilterLevel.Talkgroup, SystemLabel = "ICAWIN", SystemKey = "label:icawin",
         Talkgroup = "Ada Fire 10", GroupKey = "id:1409" };
-    Check(rule.DisplayKey == "ICAWIN › Ada Fire 10" && rule.GroupKey == "id:1409",
+    Check(rule.DisplayKey == "ICAWIN \u203A Ada Fire 10" && rule.GroupKey == "id:1409",
         "Display the recorder label alone and retain its independent identity.");
     rule.Talkgroup = "Dispatch (North)";
-    Check(rule.DisplayKey == "ICAWIN › Dispatch (North)", "Preserve parentheses supplied by the recorder.");
+    Check(rule.DisplayKey == "ICAWIN \u203A Dispatch (North)", "Preserve parentheses supplied by the recorder.");
+    foreach (var (system, label, id, expected) in new[] {
+        ("Sac Co", "AIR SMF BH 1 (2901)", "2901", "AIR SMF BH 1"),
+        ("Sac Co", "AIR SMF FIRE (3013)", "3013", "AIR SMF FIRE"),
+        ("Sac Co", "C COMM1 (3239)", "3239", "C COMM1"),
+        ("ICAWIN", "Ada Fire 10 (1409)", "1409", "Ada Fire 10"),
+        ("ICAWIN", "Ada EMS Dsp|Ada FD1/EMS (1500|1400)", "1500|1400", "Ada EMS Dsp|Ada FD1/EMS"),
+        ("ICAWIN", "Dispatch (2)", "1409", "Dispatch (2)") })
+    {
+        var catalogRule = new FilterRule { Level = FilterLevel.Talkgroup, SystemLabel = system,
+            SystemKey = "label:" + system, GroupKey = "id:" + id, Talkgroup = label };
+        Check(catalogRule.DisplayKey == $"{system} \u203A {expected}" && catalogRule.Talkgroup == label &&
+            catalogRule.GroupKey == "id:" + id, $"Catalog presentation changed the name or identity of {label}.");
+    }
     const int catalogSize = 10_000;
     const double viewport = 480;
     var extent = FilterRowLayout.Extent(catalogSize);
