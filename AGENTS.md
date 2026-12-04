@@ -31,6 +31,7 @@
 - Windows Debug build:
   dotnet build JoesScanner/JoesScanner.csproj -f net11.0-windows10.0.19041.0 -c Debug
 - Run relevant available tests after code changes.
+- For every Store release, follow the installed-package and resource gates in docs/STORE_RELEASE_CHECKLIST.md. Require screenshots of the exact candidate on clean install and in-place upgrade, record owner visual acceptance and verify the delivered update before closing a production incident.
 - For 2.0.2 and future releases that change server-facing functionality, require the WordPress integration gate in tests/WordPressFavorites.Integration/README.md before release acceptance.
 - Investigate build errors introduced by changes.
 - Report outstanding warnings and testing limitations.

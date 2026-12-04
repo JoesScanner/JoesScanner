@@ -4,6 +4,14 @@ Track Windows, Android, iOS and macOS separately for each version. Record the fr
 
 ## Windows, Android and iOS
 
+### Installed-package visual acceptance
+
+1. Freeze the app revision and build each platform in fresh source and output directories. Preserve the complete build log. A packaging error blocks promotion of every intermediate from that run.
+2. For Windows, run `JoesScanner/Installer/Build-MSIX.ps1 -StoreUpload -Commit <full-revision> -RunDirectory <new-directory>` with PowerShell 7.4 or later on the pinned SDK. Validate the actual upload with `JoesScanner/Installer/Test-MSIXResources.ps1 -Package <file.msixupload>`. Retain its SHA-256, the inner MSIX hash and the MakePri results. Exercise the MSIX extracted from that upload. A guest-only test signature may be added to a copy for installation. Record both hashes and verify that signing preserved its payload. For Android and Apple, check the approved image catalog in the final AAB device splits, signed IPA and expanded signed Mac package.
+3. Install on a fresh test profile and upgrade a populated predecessor with the same identity. Preserve the test account, credentials, Favorites and settings. Record device, OS, display scale, exact installed package/version, predecessor and installer source. Use the physical Pixel, an iOS Release simulator plus signed device archive, and an installed Mac Catalyst package. Record any physical iPhone limitation.
+4. Open the installed app normally. Capture Live, History, Favorites and Settings. Inspect each tab icon, header banner, connection and unread indicators, playback and audio controls, and talkgroup filter in its expanded state. Compare with the approved appearance. Verify sign-in and saved access, incoming Live calls, History results, Favorites sync, manual playback order, muted audio and filtering using the existing regression matrix. Record actual observations and any untested cases for each target.
+5. Obtain owner visual acceptance for the installed candidate. Build and functional results alone cannot satisfy this gate. After Store certification, install or update from the actual channel, verify signer and version and repeat the visual and behavior checks on the delivered app before closing an incident.
+
 | Store | Packaging and identity | Acceptance and authorized submission |
 | --- | --- | --- |
 | Microsoft Store | Produce the Release x64 MSIX upload using the established Store package name, publisher and four-part version. Unpack with MakeAppx and compare the packaged assembly version and frozen revision. The accepted Store upload contained an unsigned MSIX for Store signing. | Exercise install or upgrade on a Windows desktop, Settings persistence, hosted and custom access, Live audio and History. Record which package was exercised. After approval, attach the verified .msixupload to the existing Partner Center submission and record its validation and certification status. |
