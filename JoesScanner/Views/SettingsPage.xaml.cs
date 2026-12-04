@@ -269,7 +269,7 @@ namespace JoesScanner.Views
 
         private void OnFilterLabelPressed(object? sender, PointerEventArgs e)
         {
-            if (BindingContext is SettingsViewModel settings && e.GetPosition(this) is Point start)
+            if (BindingContext is SettingsViewModel settings && e.GetPosition(null) is Point start)
             {
                 _draggedFilterLabel = sender;
                 _filterDragStart = start;
@@ -280,7 +280,7 @@ namespace JoesScanner.Views
         private void OnFilterLabelMoved(object? sender, PointerEventArgs e)
         {
             if (_draggedFilterLabel == null || sender != _draggedFilterLabel ||
-                BindingContext is not SettingsViewModel settings || e.GetPosition(this) is not Point current)
+                BindingContext is not SettingsViewModel settings || e.GetPosition(null) is not Point current)
                 return;
 
             var dx = current.X - _filterDragStart.X;

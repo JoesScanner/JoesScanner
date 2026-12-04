@@ -469,7 +469,7 @@
                                         <PointerGestureRecognizer PointerPressed="OnFilterLabelPressed" PointerMoved="OnFilterLabelMoved"
                                             PointerReleased="OnFilterLabelReleased" PointerExited="OnFilterLabelReleased" />
                                     </Grid.GestureRecognizers>
-                                    <HorizontalStackLayout Spacing="0"
+                                    <HorizontalStackLayout InputTransparent="True" Spacing="0"
                                         TranslationX="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=FilterTextHorizontalTranslation, x:DataType=vm:SettingsViewModel}">
                                         <Label Text="{Binding DisplayKey}" Style="{StaticResource FilterRowLabelStyle}"
                                                HorizontalOptions="Start" />
